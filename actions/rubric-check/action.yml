@@ -1,5 +1,5 @@
 name: Rubric Check
-description: Checks static evidence criteria from the SDK rubric (53 of 91)
+description: Checks static evidence criteria from the SDK rubric (53 of 91 counted; Tier 5's three proposed static criteria are reported, not scored)
 
 inputs:
   profile:
@@ -236,6 +236,10 @@ runs:
             fail "4C.7" "release-go.yml missing"
           fi
         fi
+
+        # Tier 5 (Runtime Integration) static criteria are proposed: tier5.sh reports them with
+        # "proposed": true, and they never change score, total or the critical count.
+        report=$(jq -c --argjson t5 "$(bash "$GITHUB_ACTION_PATH/tier5.sh")" '.criteria += $t5' <<< "$report")
 
         echo "score=$score" >> "$GITHUB_OUTPUT"
         echo "total=$total" >> "$GITHUB_OUTPUT"

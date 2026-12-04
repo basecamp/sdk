@@ -56,7 +56,7 @@
           },
           "headers": {
             "type": "object",
-            "description": "Response headers",
+            "description": "Response headers. PROPOSED (basecamp/basecamp-sdk#1145): a value may carry the token {{foreignOrigin}} anywhere inside it (say, inside a Link target), which the runner replaces with its SECOND mock origin: another origin than the API's, answered from the same mockResponses queue in the same order, whose requests foreignRequestCount counts. It lets a fixture name a cross-origin Link or redirect Location that a transport or an SDK whose origin check failed would really reach, without naming a port. The runners in this repository do not resolve it yet.",
             "additionalProperties": {
               "type": "string"
             }
@@ -97,8 +97,11 @@
               "headerInjected",
               "requestScheme",
               "urlOrigin",
-              "responseMeta"
-            ]
+              "responseMeta",
+              "requestQueryAbsent",
+              "foreignRequestCount"
+            ],
+            "$comment": "requestQueryAbsent and foreignRequestCount are PROPOSED (basecamp/basecamp-sdk#1145, SPEC section 8 'The page Query Parameter' and 'Single-Page Reads'); the runners in this repository do not implement them yet and fail a case that uses one as an unknown assertion type. requestQueryAbsent: the query parameter named by path is absent from the request at index (default 0; negative counts from the end). foreignRequestCount: how many requests reached the runner's second mock origin (see the {{foreignOrigin}} header token), exactly (expected) or at most (max)."
           },
           "expected": {
             "description": "Expected value for the assertion"
@@ -113,9 +116,23 @@
           },
           "path": {
             "type": "string",
-            "description": "JSONPath or dot-notation path for nested value assertions"
+            "description": "JSONPath or dot-notation path for nested value assertions. For requestQueryAbsent (proposed), the query parameter's name."
+          },
+          "index": {
+            "type": "integer",
+            "description": "PROPOSED with requestQueryAbsent (basecamp/basecamp-sdk#1145): the 0-based index of the captured request the assertion reads; negative values index from the end (-1 = last request). Default 0. basecamp-sdk's schema also applies it to its other per-request assertions; this schema states it only for requestQueryAbsent, since the runners here read no index."
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "type": { "const": "requestQueryAbsent" } } },
+            "then": { "required": ["path"], "properties": { "path": { "minLength": 1 } } }
+          },
+          {
+            "if": { "properties": { "type": { "const": "foreignRequestCount" } } },
+            "then": { "anyOf": [ { "required": ["expected"] }, { "required": ["max"] } ], "properties": { "expected": { "type": "integer", "minimum": 0 }, "max": { "type": "integer", "minimum": 0 } } }
+          }
+        ]
       }
     },
     "configOverrides": {

@@ -6,8 +6,10 @@ Standards for Basecamp SDK repositories. Every SDK — whether multi-language or
 
 | Profile | Criteria | Critical | Static | Conformance | Manual |
 |---------|----------|----------|--------|-------------|--------|
-| **Full SDK** | 91 | 10 | 53 | 22 | 16 |
-| **Single-language** | 76 | 9 | 42 | 20 | 14 |
+| **Full SDK** | 111 | 10 | 56 | 28 | 27 |
+| **Single-language** | 96 | 9 | 45 | 26 | 25 |
+
+Tier 5 (Runtime Integration) is proposed while its sources are unmerged: its criteria are scored `na` and the counted figures are those above less Tier 5 (91 / 76).
 
 ## Evidence Types
 
@@ -282,6 +284,88 @@ No critical criteria are skipped in any language.
 
 ---
 
+## Tier 5: Runtime Integration
+
+20 criteria (single-language: 20)
+
+What an app with its own network runtime (a stale-while-revalidate cache, several signed-in identities, optimistic writes) or an agent or CLI needs from an SDK so it never hand-writes an API method over the models: read one page at a time, tell its own transport something about one call, put its own runtime above the SDK's retry and auth loop, ask for a cache-only or cached-then-fresh read, and get dates, enums and first-party operations described in the OpenAPI rather than guessed from names.
+
+The contracts live in basecamp-sdk's `SPEC.md`, cited here by section name. While a section is still on an unmerged basecamp-sdk branch its criteria are **proposed** (the `Status:` line above each table, with the PR that carries it): reported in a scorecard, scored as `na`, and not counted toward a score until the PR merges and that line drops "proposed". In `rubric-audit.json` a proposed criterion is recorded as `{"pass": null, "na": true, "note": "proposed"}`. That keeps a contract still under review from failing every SDK's audit, and keeps the tier's shape visible before it binds.
+
+Tier 5's conformance rows have no cases in this repository's `conformance/tests/` yet: they are on the basecamp-sdk branches each section names, and are ported here as each merges, which is also when the row stops being proposed.
+
+The executor conformance suite (5C.3) ships inside each SDK and runs in its own tests, not in `conformance-run`, so its criteria are `manual` evidence: the audit reads the suite's report from the SDK's CI.
+
+### 5A. Single-Page Reads (4)
+
+Source: SPEC §8, "Single-Page Reads". Status: proposed (basecamp/basecamp-sdk#1139; fixture conventions in #1145).
+
+| # | Criterion | Profile | Critical | Evidence |
+|---|-----------|---------|----------|----------|
+| 5A.1 | Every `Link`-paginated operation has a generated page sibling (`listPage`, `list_page`, `ListPage`) answering SPEC §8's `Page<T>` record: `items`, `next` (a plain-string continuation), `totalCount` (null when absent, unlike `ListMeta`), `hasNext` | all | | manual |
+| 5A.2 | A page read sends exactly one request (plus the retries §7 allows a GET); a continuation is sent verbatim and wins over the call's filters and `page`; an empty one reads the first page | all | | conformance |
+| 5A.3 | Continuations are checked at both ends: a `Link` off the request's origin is refused when the page is produced, and a continuation that is not absolute, not on the configured base URL's origin, or not on the exact path this call's own path parameters build (account included, query aside) is refused with `usage` before any request is sent | all | | conformance |
+| 5A.4 | The walk and its page sibling share one code path: the same first request and the same next-link resolution and same-origin check | all | | manual |
+
+### 5B. Per-Call Request Options (4)
+
+Source: SPEC §13, "Per-Call Request Options". Status: proposed (basecamp/basecamp-sdk#1143).
+
+| # | Criterion | Profile | Critical | Evidence |
+|---|-----------|---------|----------|----------|
+| 5B.1 | Every generated operation, and every composite that forwards them, accepts per-call request options in the language's idiom (Go: `context.Context`; Rust: a scoped client), defaulting to empty, and a call with the empty default behaves as before | all | | manual |
+| 5B.2 | The caller's opaque values reach the transport unread, and its headers reach the wire, on every request the call makes: every retry attempt, the replay after a 401 refresh, and every page of a walk | all | | conformance |
+| 5B.3 | A caller header naming an SDK-owned header (`Authorization`, `User-Agent`, `Accept`, `Content-Type`) or a transport header (`Host`, `Content-Length`, `Transfer-Encoding`, …), or carrying CR, LF or NUL, is refused with `usage` before any request is sent | all | | conformance |
+| 5B.4 | Caller headers and `configure` never cross an origin: a redirect or download hop off the API origin drops them with `Authorization`, and a `configure` that changes the origin or method is refused | all | | manual |
+
+### 5C. Request Executor (4)
+
+Source: SPEC §13, "Request Executor". Status: proposed (basecamp-sdk branch `executor-seam`; no PR yet, Swift only at a checkpoint).
+
+| # | Criterion | Profile | Critical | Evidence |
+|---|-----------|---------|----------|----------|
+| 5C.1 | A policy-free executor seam sits above the SDK's auth, retry and cache loop; the default executor is today's stack, public so an app can wrap it, and a client built without one behaves exactly as before | all | | manual |
+| 5C.2 | Under an app executor the SDK adds no auth, no retry (one `execute` per call and per page), no cache and no redirect policy, and refuses at construction a Transport, HTTP client or cache given alongside it | all | | manual |
+| 5C.3 | The SDK ships a public, test-framework-free executor conformance suite (`sends-as-given`, `statuses-pass-through`, `non-idempotent-once`, `cache-miss`, `streaming-body`, `cancellation`), and the default executor passes it in CI | all | | manual |
+| 5C.4 | Executor outcomes map as the SPEC table says: `CacheMiss` → `cache_miss`, `Timeout` → retryable `network`, cancellation propagates unwrapped, any other failure → `network` with its cause | all | | manual |
+
+### 5D. Cache Policy and Reactive Reads (3)
+
+Source: SPEC §13, "Cache Policy and Reactive Reads"; SPEC §6, the `cache_miss` row and status mapping step 10. Status: proposed (basecamp-sdk branch `executor-seam`; the SDK store in basecamp/basecamp-sdk#1142).
+
+The SPEC defines the policy key and `observe` for Swift, Kotlin and TypeScript, the languages apps with their own caches are written in. 5D.2 and 5D.3 are `na` in an SDK language the SPEC does not name; 5D.1 applies everywhere.
+
+| # | Criterion | Profile | Critical | Evidence |
+|---|-----------|---------|----------|----------|
+| 5D.1 | `cache_miss` is an error code: a 504 answering a request that carried `Cache-Control: only-if-cached` maps to it, not retryable and never retried | all | | conformance |
+| 5D.2 | A cache-policy request option (`default`, `cacheOnly`, `networkOnly`) under the SDK's own key, meaning RFC 9111's directives one request wide; with no SDK store it is sent as `Cache-Control`, and it reaches the transport or executor with the other options. An SDK store serving it is partitioned by credential or caller-given identity, so one identity's entry never answers, or lends validators to, another's request (#1142) | all | | manual |
+| 5D.3 | `observe`, one generic cached-then-fresh combinator over any read that forwards its options: a cache emission when something is stored, a network emission that always comes (with `notModified`), stale-on-error, cancellation reaching the request in flight | all | | manual |
+
+### 5E. Typed Dates and Open Enums (3)
+
+Source: SPEC §10, "Date/Time Fields" and "Open Enums". Status: proposed (basecamp/basecamp-sdk#1140). Until the `WireFormatSchemaMapper` it adds is in this repository's `smithy-bare-arrays`, a seeded SDK has nothing to project the trait with; see `seed/spec/traits.smithy.tmpl`.
+
+| # | Criterion | Profile | Critical | Evidence |
+|---|-----------|---------|----------|----------|
+| 5E.1 | The OpenAPI says which strings are dates: `format: date-time`, `format: date`, and `x-<app>-date-or-date-time` for the either-or form, projected from a Smithy `wireFormat` trait; generators read the format, never a field-name suffix | all | | static |
+| 5E.2 | Every enum schema in the OpenAPI carries `x-<app>-open-enum: true`, and every SDK decodes a value outside the list without failing, keeps the raw string and re-encodes it unchanged | all | | static |
+| 5E.3 | A calendar date decodes to a date-only type (never a midnight instant) and re-encodes as the same `YYYY-MM-DD`; instants with and without a fraction or offset decode; unknown and known enum values round-trip | all | | conformance |
+
+### 5F. Internal Visibility (2)
+
+Source: SPEC §5, "Internal Operations". Status: proposed (basecamp/basecamp-sdk#1144).
+
+| # | Criterion | Profile | Critical | Evidence |
+|---|-----------|---------|----------|----------|
+| 5F.1 | A visibility trait emits `x-<app>-visibility: "internal"` (the only value) for first-party operations; an operation without it is public | all | | static |
+| 5F.2 | Generators fail closed: each refuses to run, naming the operation, when a marked operation would land outside the one `Internal` service, an unmarked one inside it, or the extension holds another value | all | | manual |
+
+### Pending (not counted)
+
+- **Server-provided links** (link-addressed actions): SPEC §24, "Server-Provided Links" (traits `basecampLink` and `basecampLinkAction`, extensions `x-basecamp-link` and `x-basecamp-link-action`), on basecamp-sdk branch `hypermedia-links`, not yet pushed. It becomes proposed rows 5G once the SPEC text is there to cite.
+
+---
+
 ## Totals
 
 | Tier | All | Multi-only | Single-lang |
@@ -290,7 +374,10 @@ No critical criteria are skipped in any language.
 | T2: Behavioral Contracts | 27 | 2 | 25 |
 | T3: Developer Experience | 21 | 0 | 21 |
 | T4: Infrastructure | 27 | 10 | 17 |
-| **Total** | **91** | **15** | **76** |
+| T5: Runtime Integration | 20 | 0 | 20 |
+| **Total** | **111** | **15** | **96** |
+
+Tier 5's 20 are all proposed today (see that tier), so a scorecard counts 91 (single-language: 76) until their sources merge.
 
 ---
 
@@ -307,9 +394,13 @@ No critical criteria are skipped in any language.
 | T2: Behavioral Contracts | /27 | 27 | /4 |
 | T3: Developer Experience | /21 | 21 | /1 |
 | T4: Infrastructure | /27 | 27 | /1 |
+| T5: Runtime Integration | /0 | 0 | /0 |
 | **Total** | **/91** | **91** | **10/10** |
 
+These are the counted figures while all of Tier 5 is proposed. As each Tier 5 criterion binds, add it to T5's Score and Max, the total and its evidence count; with every one binding they read /20, /111 and /56 static, /28 conformance, /27 manual.
+
 Evidence: /53 static, /22 conformance, /16 manual
+Proposed (scored na, not counted): N
 Waivers: N (0 critical, N non-critical)
 Audit artifact: rubric-audit.json [present|missing] [fresh|stale]
 ```
@@ -325,9 +416,13 @@ Audit artifact: rubric-audit.json [present|missing] [fresh|stale]
 | T2: Behavioral Contracts | /25 | 25 | /4 |
 | T3: Developer Experience | /21 | 21 | /1 |
 | T4: Infrastructure | /17 | 17 | /1 |
+| T5: Runtime Integration | /0 | 0 | /0 |
 | **Total** | **/76** | **76** | **9/9** |
 
+These are the counted figures while all of Tier 5 is proposed. As each Tier 5 criterion binds, add it to T5's Score and Max, the total and its evidence count; with every one binding they read /20, /96 and /45 static, /26 conformance, /25 manual.
+
 Evidence: /42 static, /20 conformance, /14 manual
+Proposed (scored na, not counted): N
 Waivers: N (0 critical, N non-critical)
 Audit artifact: rubric-audit.json [present|missing] [fresh|stale]
 ```

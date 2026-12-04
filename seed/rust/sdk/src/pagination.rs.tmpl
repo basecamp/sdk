@@ -12,12 +12,18 @@ use crate::hooks::OperationInfo;
 use crate::operation::Operation;
 use crate::route::{Pagination, Route};
 
-/// One page of a paginated read, with the cursor {{.AppTitle}} handed out for the next one.
+/// One page of a walk: a paginated read's response, with the cursor {{.AppTitle}} handed out for
+/// the next one, and what [`AccountClient::next_page`], [`AccountClient::collect_all`],
+/// [`AccountClient::pages`] and [`AccountClient::items`] need to follow it.
 ///
-/// The page derefs to its value, so `page.iter()` on a `Page<Vec<T>>` reads the same as it
+/// This is not SPEC §8's `Page<T>` record: that is [`Page`], what a single-page read
+/// answers. The walk's cursor is named for the walk so the record can keep the name every other
+/// SDK gives it (basecamp-sdk's Rust crate, born before the record, calls it `PageRead`).
+///
+/// The page derefs to its value, so `page.iter()` on a `WalkPage<Vec<T>>` reads the same as it
 /// would on the list itself.
 #[derive(Debug, Clone)]
-pub struct Page<T> {
+pub struct WalkPage<T> {
     value: T,
     next: Option<Result<Url, String>>,
     total_count: Option<u64>,
@@ -31,14 +37,14 @@ pub struct Page<T> {
     pinned: bool,
 }
 
-impl<T> Page<T> {
+impl<T> WalkPage<T> {
     pub(crate) fn new(
         value: T,
         response: &Response,
         route: &'static Route,
         info: OperationInfo,
         pinned: bool,
-    ) -> Page<T> {
+    ) -> WalkPage<T> {
         let next = response
             .header("link")
             .and_then(parse_next_link)
@@ -51,7 +57,7 @@ impl<T> Page<T> {
             _ => None,
         }
         .and_then(|value| value.trim().parse().ok());
-        Page {
+        WalkPage {
             value,
             next,
             total_count,
@@ -96,7 +102,7 @@ impl<T> Page<T> {
     }
 
     /// Whether the request selected exactly this page. A pinned page's cursor says more
-    /// exists — [`Page::has_next`], [`ListMeta::truncated`] — and is never followed.
+    /// exists — [`WalkPage::has_next`], [`ListMeta::truncated`] — and is never followed.
     pub fn is_pinned(&self) -> bool {
         self.pinned
     }
@@ -121,6 +127,74 @@ impl<T> Page<T> {
     }
 }
 
+/// SPEC §8's single-page read record (basecamp-sdk SPEC, "Single-Page Reads"): one page of
+/// a `Link`-paginated collection and the continuation for the page after it.
+///
+/// A page sibling (`list_page` for `list`, …) sends exactly one request and answers this.
+/// Pass [`Page::next`] back to the same sibling to read the following page. It is a plain
+/// string, so it can be stored and handed back later, but it is opaque: nothing other than
+/// the sibling that produced it should read it. Before a sibling sends anything it must check
+/// that a continuation is an absolute URL on the configured base URL's origin, on the exact
+/// path its own path parameters build (account included, query aside), and when it produces
+/// one, that the `Link` target shares the request's origin.
+///
+/// Unlike [`ListMeta::total_count`], [`Page::total_count`] tells an absent `X-Total-Count`
+/// (`None`) apart from an empty collection (`Some(0)`).
+///
+/// The generator (ported per repo, not seeded) emits the siblings; until it does, nothing in
+/// this crate produces a `Page`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Page<T> {
+    /// This page's items, decoded as the walk decodes them.
+    pub items: Vec<T>,
+    /// The continuation for the page after this one: the absolute URL {{.AppTitle}}'s `Link`
+    /// header named, resolved against the URL that answered. `None` on the last page.
+    pub next: Option<String>,
+    /// `X-Total-Count` as a non-negative decimal integer; `None` when the response carried
+    /// none, or one that is not such an integer.
+    pub total_count: Option<u64>,
+}
+
+impl<T> Page<T> {
+    /// A page of `items`, with the continuation and count its response carried.
+    pub fn new(items: Vec<T>, next: Option<String>, total_count: Option<u64>) -> Page<T> {
+        Page {
+            items,
+            next,
+            total_count,
+        }
+    }
+
+    /// Whether there is a page after this one.
+    pub fn has_next(&self) -> bool {
+        self.next.is_some()
+    }
+
+    /// This page's items, by reference.
+    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.items.iter()
+    }
+}
+
+impl<T> IntoIterator for Page<T> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.into_iter()
+    }
+}
+
+impl<'a, T> IntoIterator for &'a Page<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.iter()
+    }
+}
+
 /// What one page of a paginated read holds: the array itself for the reads that answer a
 /// bare array, or the member of an envelope that the model names as the collection (the
 /// generated shape of such a read implements this). [`AccountClient::collect_all`] and
@@ -142,7 +216,7 @@ impl<T> PageItems for Vec<T> {
     }
 }
 
-impl<T> Deref for Page<T> {
+impl<T> Deref for WalkPage<T> {
     type Target = T;
 
     fn deref(&self) -> &T {
@@ -182,10 +256,10 @@ impl AccountClient {
     /// started on, or downgrading it to plain HTTP, is refused rather than followed.
     pub fn next_page<T: DeserializeOwned>(
         &self,
-        page: &Page<T>,
-    ) -> impl Future<Output = Result<Option<Page<T>>, Error>> + Send + '_ {
+        page: &WalkPage<T>,
+    ) -> impl Future<Output = Result<Option<WalkPage<T>>, Error>> + Send + '_ {
         // The follow-up is built here, not in the future, so the future never holds
-        // `&Page<T>` across an await and is `Send` whatever `T` is.
+        // `&WalkPage<T>` across an await and is `Send` whatever `T` is.
         let operation = page.next_target().map(|next| self.follow_up(page, &next?));
         async move {
             match operation {
@@ -201,7 +275,7 @@ impl AccountClient {
     /// is followed, and `truncated` says whether the page named a successor.
     pub async fn collect_all<P: PageItems + DeserializeOwned>(
         &self,
-        first: Page<P>,
+        first: WalkPage<P>,
         max_items: Option<usize>,
     ) -> Result<ListResult<P::Item>, Error> {
         let total_count = first.total_count().unwrap_or(0);
@@ -263,7 +337,7 @@ impl AccountClient {
 /// The pages of a walk: the one in hand, the follow-up that fetches the next one, or the
 /// refusal a bad cursor earned — held back until the page before it has been yielded.
 enum Pending<T> {
-    Page(Page<T>),
+    WalkPage(WalkPage<T>),
     Fetch(Operation),
     Refused(Error),
 }
@@ -273,20 +347,20 @@ impl AccountClient {
     /// polled, up to the client's page cap. An error ends the stream; the pages before it
     /// have already been yielded. Cancellation-safe: dropping the stream between pages
     /// sends nothing more. The cap ends the stream after its last page, whose
-    /// [`Page::has_next`] still says whether more was available.
+    /// [`WalkPage::has_next`] still says whether more was available.
     pub fn pages<T: DeserializeOwned + Send + 'static>(
         &self,
-        first: Page<T>,
-    ) -> impl Stream<Item = Result<Page<T>, Error>> + Send + '_ {
+        first: WalkPage<T>,
+    ) -> impl Stream<Item = Result<WalkPage<T>, Error>> + Send + '_ {
         let max_pages = self.max_pages();
         // The page in hand is yielded before its successor is asked for, so taking one
         // page costs one request and a failing follow-up comes after the pages before it.
         futures_util::stream::try_unfold(
-            (Some(Pending::Page(first)), 0usize),
+            (Some(Pending::WalkPage(first)), 0usize),
             move |(pending, yielded)| async move {
                 let page = match pending {
                     None => return Ok(None),
-                    Some(Pending::Page(page)) => page,
+                    Some(Pending::WalkPage(page)) => page,
                     Some(Pending::Fetch(operation)) => self.send_page(operation).await?,
                     Some(Pending::Refused(error)) => return Err(error),
                 };
@@ -303,7 +377,10 @@ impl AccountClient {
     /// Every item from `first` onward as a lazy stream, page by page. A page cap that
     /// leaves a next page unread ends the stream with a `usage` error after the items it
     /// did read, so a capped collection is never mistaken for a complete one (SPEC §8).
-    pub fn items<P>(&self, first: Page<P>) -> impl Stream<Item = Result<P::Item, Error>> + Send + '_
+    pub fn items<P>(
+        &self,
+        first: WalkPage<P>,
+    ) -> impl Stream<Item = Result<P::Item, Error>> + Send + '_
     where
         P: PageItems + DeserializeOwned + Send + 'static,
         P::Item: Send + 'static,
@@ -311,11 +388,11 @@ impl AccountClient {
         use futures_util::TryStreamExt;
         let max_pages = self.max_pages();
         futures_util::stream::try_unfold(
-            (Some(Pending::Page(first)), 0usize),
+            (Some(Pending::WalkPage(first)), 0usize),
             move |(pending, yielded)| async move {
                 let page = match pending {
                     None => return Ok::<_, Error>(None),
-                    Some(Pending::Page(page)) => page,
+                    Some(Pending::WalkPage(page)) => page,
                     Some(Pending::Fetch(operation)) => self.send_page(operation).await?,
                     Some(Pending::Refused(error)) => return Err(error),
                 };
@@ -342,7 +419,7 @@ impl AccountClient {
         .try_flatten()
     }
 
-    fn pending_follow_up<T>(&self, page: &Page<T>) -> Option<Pending<T>> {
+    fn pending_follow_up<T>(&self, page: &WalkPage<T>) -> Option<Pending<T>> {
         let next = page.next_target()?;
         Some(match next.and_then(|next| self.follow_up(page, &next)) {
             Ok(operation) => Pending::Fetch(operation),
@@ -382,6 +459,22 @@ fn extract_angle_bracketed(part: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_reports_its_continuation_and_iterates_its_items() {
+        let page = Page::new(
+            vec![1, 2],
+            Some("https://api.example.com/999/x.json?page=2".to_string()),
+            None,
+        );
+        assert!(page.has_next());
+        assert_eq!(page.iter().copied().collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!((&page).into_iter().count(), 2);
+        assert_eq!(page.into_iter().sum::<i32>(), 3);
+        let last: Page<i32> = Page::new(Vec::new(), None, Some(0));
+        assert!(!last.has_next());
+        assert_eq!(last.total_count, Some(0));
+    }
 
     #[test]
     fn finds_the_next_link_among_others() {

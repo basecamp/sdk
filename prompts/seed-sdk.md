@@ -19,7 +19,7 @@ Decide which languages to include based on the target audience:
 | Web + server | Go, TypeScript, Ruby | full-sdk |
 | Single platform (e.g., CLI tool) | One of the above | single-language |
 
-The profile determines which rubric criteria apply (91 for full-sdk, 76 for single-language). Choose the minimal set that covers your deployment surface, then add languages later if needed.
+The profile determines which rubric criteria apply (111 for full-sdk, 96 for single-language; 91 and 76 are counted while Tier 5 is proposed). Choose the minimal set that covers your deployment surface, then add languages later if needed.
 
 ## Template Variable Reference
 
@@ -55,6 +55,7 @@ These files have no inter-dependencies.
 3. `AGENTS.md.tmpl` -> `AGENTS.md`
 4. `CONTRIBUTING.md.tmpl` -> `CONTRIBUTING.md`
 5. `README.md.tmpl` -> `README.md`
+6. `SPEC.md.tmpl` -> `SPEC.md` (a skeleton of the Runtime Integration contracts; fill each section in as the SDK implements it)
 
 **Checkpoint:** `git init && git add -A` succeeds. No template syntax in any file.
 
@@ -124,7 +125,9 @@ Initialize each language in parallel -- they are independent of each other.
    compilable crate (`rust/sdk/`) with an empty `src/generated/` tree; the runtime —
    client, auth, errors, hooks, retry, pagination, security — is already there.
 2. Port `rust/generator` from basecamp/basecamp-sdk, add `"generator"` to `members` in
-   `rust/Cargo.toml`, and adapt its `names.toml`.
+   `rust/Cargo.toml`, and adapt its `names.toml`. Rename the types it emits to the seed's:
+   walks return `WalkPage<…>` here, where basecamp-sdk's generator writes `Page<…>`, and
+   SPEC §8's page siblings return `Page<…>`, where it writes `PageRead<…>`.
 3. `cd rust && cargo generate-lockfile` and commit `Cargo.lock`. Every `rs-*` target
    passes `--locked`, so the lockfile must already know the generator: one generated
    before the workspace gained that member fails the next step with "the lock file
@@ -137,7 +140,7 @@ publish dry-run). Before the generator exists, `cd rust && cargo test && cargo p
 
 ### Phase 5: Conformance & CI
 
-1. Copy `conformance/` from sdk/common (tests + schema)
+1. Copy `conformance/` from this repo (tests + schema)
 2. Initialize per-language conformance runners
 3. Copy `.github/` workflow templates
 4. `rubric-audit.json` -- create initial audit with profile and date

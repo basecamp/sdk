@@ -18,7 +18,7 @@ use crate::http::{
     Body, HeaderMap, HeaderValue, HttpClient, Request, Response as HttpResponse, StatusCode,
 };
 use crate::operation::Operation;
-use crate::pagination::Page;
+use crate::pagination::WalkPage;
 use crate::retry::{backoff_with_jitter, effective_attempts};
 use crate::route::{Representation, Route};
 use crate::security::{BodySize, is_same_origin, require_secure_endpoint};
@@ -287,12 +287,18 @@ impl AccountClient {
     pub async fn send_page<T: DeserializeOwned>(
         &self,
         operation: Operation,
-    ) -> Result<Page<T>, Error> {
+    ) -> Result<WalkPage<T>, Error> {
         let route = operation.route;
         let info = operation.info.clone();
         let pinned = operation.pins_a_page();
         self.run(operation, |response| {
-            Ok(Page::new(response.json()?, &response, route, info, pinned))
+            Ok(WalkPage::new(
+                response.json()?,
+                &response,
+                route,
+                info,
+                pinned,
+            ))
         })
         .await
     }
@@ -314,7 +320,7 @@ impl AccountClient {
     /// The follow-on read for a `Link` target: the same route and hook identity as the
     /// page it follows, the target checked against the origin the walk started on
     /// (SPEC §8).
-    pub(crate) fn follow_up<T>(&self, page: &Page<T>, next: &Url) -> Result<Operation, Error> {
+    pub(crate) fn follow_up<T>(&self, page: &WalkPage<T>, next: &Url) -> Result<Operation, Error> {
         self.follow_up_at(page.route(), page.info(), page.origin(), next)
     }
 

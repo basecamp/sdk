@@ -160,6 +160,9 @@ Auth, hooks, and security patterns are per-language implementations. Follow the 
 ### Tier 4 (Infrastructure) gaps
 Makefile targets, CI workflows, and release plumbing. These are typically file-existence checks -- create the missing file following the convention in MAKEFILE-CONVENTION.md.
 
+### Tier 5 (Runtime Integration) gaps
+Each criterion cites a basecamp-sdk SPEC section by name. While RUBRIC.md marks it proposed, its source is still under review in basecamp-sdk: don't close the gap yet, or close it against that branch knowing it may move. Once it is not proposed, port from basecamp-sdk's implementation of that section, keep its names (`Page`, `RequestOptions`, `RequestExecutor`) unless CONVERGENCE.md records a reason not to, and run the section's conformance cases.
+
 ## Troubleshooting
 
 **Conformance test passes locally but fails in CI:**

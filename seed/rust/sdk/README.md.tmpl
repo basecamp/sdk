@@ -37,7 +37,7 @@ one operation of the model; the routes themselves are public data under [`routes
 
 ## Pagination
 
-A paginated read answers a [`Page`]: the first page's items plus the cursor the API handed
+A paginated read answers a [`WalkPage`]: the first page's items plus the cursor the API handed
 out. Follow it a page at a time with [`AccountClient::next_page`], or collect the whole
 collection with [`AccountClient::collect_all`], which stops at the client's page cap and
 says so in [`ListMeta::truncated`](crate::ListMeta). [`AccountClient::pages`] and
@@ -45,6 +45,11 @@ says so in [`ListMeta::truncated`](crate::ListMeta). [`AccountClient::pages`] an
 when the cap leaves a page unread. A read whose page is an envelope around the collection
 gathers the same way: its generated shape implements [`PageItems`]. A `Link` header pointing
 off the API origin is refused, never followed.
+
+A single-page read answers a [`Page`] instead: one request, that page's items, and a
+`next` continuation, a plain string the caller can persist and hand back to the same
+page sibling later (SPEC §8, Single-Page Reads). The walk's cursor is [`WalkPage`]; the
+record keeps the name `Page` that every other SDK gives it.
 
 ## Errors
 
