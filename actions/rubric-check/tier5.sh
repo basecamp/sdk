@@ -20,8 +20,10 @@ openapi() { [ -f openapi.json ] && jq -e "$1" openapi.json > /dev/null 2>&1; }
 # 5E.1 Date formats projected from a wire-format trait (basecamp-sdk SPEC §10, "Date/Time
 # Fields"). A Smithy timestamp already projects format: date-time on its own, so the format
 # alone proves nothing: the trait must be declared, and the OpenAPI must carry what it projects.
-if smithy_code | grep -qE '^[[:space:]]*enum[[:space:]]+[A-Za-z0-9_]*[wW]ireFormat\b' \
-  && openapi '[.. | objects | select(.format? == "date" or .format? == "date-time" or (to_entries | any(.key | test("^x-[a-z0-9]+-date-or-date-time$"))))] | length > 0'; then
+# grep without -q reads the whole stream: under pipefail, -q quitting at the first match
+# would leave the writer to die of SIGPIPE on a large model and fail the pipeline.
+if smithy_code | grep -E '^[[:space:]]*enum[[:space:]]+[A-Za-z0-9_]*[wW]ireFormat\b' > /dev/null \
+  && openapi '[.. | objects | select(.format? == "date" or .format? == "date-time" or (to_entries | any((.key | test("^x-[a-z0-9]+-date-or-date-time$")) and .value == true)))] | length > 0'; then
   proposed "5E.1" true "wire-format trait declared; openapi.json carries its formats"
 else
   proposed "5E.1" false "no wire-format trait in spec/, or no projected date format in openapi.json"
@@ -39,8 +41,8 @@ fi
 
 # 5F.1 Visibility trait bridged to x-<app>-visibility (SPEC §5, "Internal Operations"), and
 # no operation carrying any value but "internal".
-if smithy_code | grep -qE 'specificationExtension\(as: *"x-[a-z0-9]+-visibility"\)' \
-  && ! openapi '[.. | objects | to_entries[] | select(.key | test("^x-[a-z0-9]+-visibility$")) | select(.value != "internal")] | length > 0'; then
+if smithy_code | grep -E 'specificationExtension\(as: *"x-[a-z0-9]+-visibility"\)' > /dev/null \
+  && openapi '[.. | objects | to_entries[] | select(.key | test("^x-[a-z0-9]+-visibility$")) | select(.value != "internal")] | length == 0'; then
   proposed "5F.1" true "visibility trait bridged; every marked operation is internal"
 else
   proposed "5F.1" false "no x-<app>-visibility trait in spec/, or a visibility other than internal in openapi.json"

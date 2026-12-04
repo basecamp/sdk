@@ -41,6 +41,20 @@ wire_trait() {
   [ "$(check 5E.1)" = false ]
 }
 
+@test "5E.1 passes on a large model whose trait comes first" {
+  wire_trait
+  # Enough after the match that a reader stopping early would make the writer hit SIGPIPE.
+  yes '// filler line for a large model' | head -n 400000 >> spec/traits.smithy
+  echo '{"components":{"schemas":{"A":{"type":"string","format":"date"}}}}' > openapi.json
+  [ "$(check 5E.1)" = true ]
+}
+
+@test "5E.1 fails on a date-or-date-time marker that is not true" {
+  wire_trait
+  echo '{"components":{"schemas":{"A":{"type":"string","x-app-date-or-date-time":false}}}}' > openapi.json
+  [ "$(check 5E.1)" = false ]
+}
+
 @test "5E.2 passes when every enum is marked open with true" {
   echo '{"components":{"schemas":{"A":{"type":"string","enum":["a"],"x-app-open-enum":true}}}}' > openapi.json
   [ "$(check 5E.2)" = true ]
@@ -81,6 +95,24 @@ wire_trait() {
   printf '@specificationExtension(as: "x-app-visibility")\n' > spec/traits.smithy
   echo '{"paths":{"/a":{"get":{"x-app-visibility":"beta"}}}}' > openapi.json
   [ "$(check 5F.1)" = false ]
+}
+
+@test "5F.1 fails with no openapi.json" {
+  printf '@specificationExtension(as: "x-app-visibility")\n' > spec/traits.smithy
+  [ "$(check 5F.1)" = false ]
+}
+
+@test "5F.1 fails with a malformed openapi.json" {
+  printf '@specificationExtension(as: "x-app-visibility")\n' > spec/traits.smithy
+  echo '{"paths":' > openapi.json
+  [ "$(check 5F.1)" = false ]
+}
+
+@test "5F.1 passes on a large model whose trait comes first" {
+  printf '@specificationExtension(as: "x-app-visibility")\n' > spec/traits.smithy
+  yes '// filler line for a large model' | head -n 400000 >> spec/traits.smithy
+  echo '{"paths":{}}' > openapi.json
+  [ "$(check 5F.1)" = true ]
 }
 
 @test "every check reports proposed" {
