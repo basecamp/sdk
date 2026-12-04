@@ -61,3 +61,58 @@ structure {{.AppName}}Sensitive {
 
     redact: Boolean
 }
+
+// ─── Visibility (proposed) ───────────────────────────────────────────────
+//
+// Ported from basecamp-sdk's basecampVisibility (basecamp-sdk SPEC §5, "Internal
+// Operations"; proposed in basecamp/basecamp-sdk#1144, not yet merged).
+//
+// An internal operation is one {{.AppTitle}}'s own apps call and no one else may: the server
+// serves it only to first-party clients. It is in the public spec so those clients get a
+// generated method, and its shape is reviewed like every other. It carries no stability
+// promise. "internal" is the only value; an operation without the trait is public.
+//
+// The contract the generators must enforce: every internal operation is tagged "Internal"
+// and so lands in the one Internal service, every operation in that service is internal,
+// and a generator refuses to run, naming the operation, when either half fails or the
+// extension carries any other value. The seed ships the trait, not those refusals; they
+// belong in each service generator as it is ported.
+
+@trait(selector: "operation")
+@specificationExtension(as: "x-{{.AppName}}-visibility")
+enum {{.AppName}}Visibility {
+    INTERNAL = "internal"
+}
+
+// ─── Wire formats and open enums (proposed, inert) ──────────────────────
+//
+// Ported from basecamp-sdk's wireFormat (basecamp-sdk SPEC §10, "Date/Time Fields" and
+// "Open Enums"; proposed in basecamp/basecamp-sdk#1140, not yet merged).
+//
+// INERT HERE: nothing in this seed reads this trait yet. In basecamp-sdk a custom OpenAPI
+// mapper (WireFormatSchemaMapper, in its spec/smithy-bare-arrays) projects it onto every
+// member that targets the string:
+//
+//   "date"              -> format: date       (RFC 3339 full-date, 2026-12-03)
+//   "date-time"         -> format: date-time  (RFC 3339 date-time)
+//   "date-or-date-time" -> no format, and x-{{.AppName}}-date-or-date-time: true. A value
+//                          that is a bare date or an instant (an all-day bound); a oneOf of
+//                          the two formats cannot express it, because JSON Schema treats
+//                          format as an annotation and a date satisfies both branches.
+//
+// The same mapper marks every enum schema x-{{.AppName}}-open-enum: true, so no enum can be
+// declared closed by forgetting a trait; open enums need no trait of their own. Until that
+// mapper is in basecamp/sdk's smithy-bare-arrays and wired into spec/smithy-build.json,
+// applying this trait changes nothing in openapi.json: generators must not be told to rely
+// on it. It is not specificationExtension-bridged on purpose, so it cannot leak into the
+// OpenAPI as a stray x- key that some generator reads half-way.
+//
+// Smithy's own timestamp shape is not used for date-time: it has no date-only twin and no
+// either-or form, and one trait read in one place keeps the three formats projected one way.
+
+@trait(selector: "string")
+enum {{.AppName}}WireFormat {
+    DATE = "date"
+    DATE_TIME = "date-time"
+    DATE_OR_DATE_TIME = "date-or-date-time"
+}

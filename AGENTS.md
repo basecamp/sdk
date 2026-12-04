@@ -34,9 +34,9 @@ without GitHub: `bats actions/release-orchestrate/test` runs it against a stubbe
 The contract those tests pin is that only push-triggered runs count — a
 `workflow_dispatch` of a `release-<lang>.yml` is a rehearsal the poller must never see.
 
-**`common/` subtree — documented, unused.** README describes SDKs vendoring this repo
-via `git subtree` as `common/`. No SDK does today. Don't assume a change reaches anyone
-that way.
+**`common/` subtree — unused.** An earlier README described SDKs vendoring this repo
+via `git subtree` as `common/`. No SDK does, and README now says so. Don't assume a change
+reaches anyone that way.
 
 ## `.tmpl` is the substitution marker
 

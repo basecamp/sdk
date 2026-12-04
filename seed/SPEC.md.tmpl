@@ -1,0 +1,119 @@
+# {{.AppTitle}} SDK — Specification
+
+This file is the {{.AppTitle}} SDK's behavioral contract, written for anyone implementing or
+reviewing one of its languages. It starts as a skeleton of the sections the shared rubric's
+Tier 5 (Runtime Integration, `RUBRIC.md` in basecamp/sdk) scores. Each section names the
+canonical text it follows: basecamp-sdk's `SPEC.md`, cited by section name, not line.
+
+Fill each section in as the SDK implements it: state the rule as it holds here, keep the
+canonical names (`Page`, `next`, `RequestOptions`, `RequestExecutor`, `cache_miss`) unless a
+section says why it departs, and add the per-language table the canonical section carries.
+A section still marked **Not implemented** is a promise the SDK does not make yet.
+
+Several of these contracts are still under review in basecamp-sdk (each says which). Check
+the canonical section before filling one in; if it changed, follow it.
+
+## §5. Service Surface
+
+### Internal Operations
+
+**Not implemented.** Canonical: basecamp-sdk SPEC §5, "Internal Operations" (proposed in
+basecamp/basecamp-sdk#1144).
+
+`@{{.AppName}}.traits#{{.AppName}}Visibility("internal")` marks an operation only {{.AppTitle}}'s
+own apps may call; it emits `x-{{.AppName}}-visibility: "internal"`, the only value. Every
+internal operation is tagged `Internal` and generates into one `Internal` service; nothing
+public lives there. Each service generator refuses to run, naming the operation, when either
+half fails or the extension holds another value. The server refuses other clients; the SDK
+states it on the service and every method. Internal operations carry no stability promise.
+
+## §6. Error Taxonomy
+
+### `cache_miss`
+
+**Not implemented.** Canonical: basecamp-sdk SPEC §6, the `cache_miss` row of the error code
+table and step 10 of the status mapping (with §13, "Request Executor").
+
+A cache-only read that found nothing: a request executor's typed miss, or a 504 answering a
+request that carried `Cache-Control: only-if-cached`. Not retryable, and never retried.
+
+## §8. Pagination
+
+### Single-Page Reads
+
+**Not implemented.** Canonical: basecamp-sdk SPEC §8, "Single-Page Reads" (proposed in
+basecamp/basecamp-sdk#1139).
+
+Every `Link`-paginated operation has a page sibling, named after its walking method with
+`Page` appended in the language's idiom, that sends exactly one request and answers:
+
+```
+RECORD Page<T>
+  items       : List<T>    -- this page's items, decoded as the walk decodes them
+  next        : String?    -- the continuation for the page after this one; null on the last page
+  total_count : Integer?   -- X-Total-Count; null when the header is absent
+  has_next    : Boolean    -- next ≠ null
+END
+```
+
+The continuation is the absolute URL of the next page, resolved against the URL that
+answered: a plain, opaque string. It is checked at both ends: a `Link` off the request's
+origin is refused when produced, and a continuation that is not absolute or not on the
+configured base URL's origin is refused with `usage` before anything is sent. The walk and
+its sibling share the first request and the next-link resolution.
+
+## §10. Type Fidelity
+
+### Date/Time Fields
+
+**Not implemented.** Canonical: basecamp-sdk SPEC §10, "Date/Time Fields" (proposed in
+basecamp/basecamp-sdk#1140).
+
+The OpenAPI document says which strings are dates, projected from
+`@{{.AppName}}.traits#{{.AppName}}WireFormat`: `format: date-time`, `format: date`, or no format
+and `x-{{.AppName}}-date-or-date-time: true`. A generator reads the format, never a field-name
+suffix. A calendar date is not an instant: it decodes to a date-only type and re-encodes as
+the same `YYYY-MM-DD`. The trait is inert until the schema mapper that projects it is in
+basecamp/sdk's `smithy-bare-arrays` (see `spec/model/traits.smithy`).
+
+### Open Enums
+
+**Not implemented.** Canonical: basecamp-sdk SPEC §10, "Open Enums" (proposed in
+basecamp/basecamp-sdk#1140).
+
+Every enum schema keeps its `enum` list and carries `x-{{.AppName}}-open-enum: true`. An SDK
+decodes a value outside the list without failing, keeps the raw string and re-encodes it
+unchanged; a known value always decodes as its known case.
+
+## §13. HTTP Transport
+
+### Per-Call Request Options
+
+**Not implemented.** Canonical: basecamp-sdk SPEC §13, "Per-Call Request Options" (proposed
+in basecamp/basecamp-sdk#1143).
+
+Every generated operation takes an optional, trailing request-options argument in the
+language's idiom (Go: `context.Context`). Caller-defined values reach the transport unread on
+every request the call makes (each retry attempt, the replay after a 401 refresh, each page);
+caller headers reach the wire. Owned headers, transport headers and values carrying CR, LF
+or NUL are refused with `usage` before sending. Caller headers and `configure` never cross an
+origin.
+
+### Request Executor
+
+**Not implemented.** Canonical: basecamp-sdk SPEC §13, "Request Executor" (on basecamp-sdk
+branch `executor-seam`, no PR yet).
+
+A policy-free seam above the SDK's auth, retry and cache loop. The default executor is the
+SDK's own stack, unchanged. Under an app executor the SDK adds no auth, no retry, no cache
+and no redirect policy: one `execute` per call and per page. The SDK ships an executor
+conformance suite an app runs against its own executor.
+
+### Cache Policy and Reactive Reads
+
+**Not implemented.** Canonical: basecamp-sdk SPEC §13, "Cache Policy and Reactive Reads" (on
+basecamp-sdk branch `executor-seam`).
+
+A cache-policy request option (`default`, `cacheOnly`, `networkOnly`) under the SDK's own key,
+meaning RFC 9111's request directives one request wide, and `observe`: one generic
+cached-then-fresh combinator over any read that forwards its options.

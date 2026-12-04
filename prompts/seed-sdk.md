@@ -19,7 +19,7 @@ Decide which languages to include based on the target audience:
 | Web + server | Go, TypeScript, Ruby | full-sdk |
 | Single platform (e.g., CLI tool) | One of the above | single-language |
 
-The profile determines which rubric criteria apply (91 for full-sdk, 76 for single-language). Choose the minimal set that covers your deployment surface, then add languages later if needed.
+The profile determines which rubric criteria apply (111 for full-sdk, 96 for single-language; 91 and 76 are counted while Tier 5 is proposed). Choose the minimal set that covers your deployment surface, then add languages later if needed.
 
 ## Template Variable Reference
 
@@ -55,6 +55,7 @@ These files have no inter-dependencies.
 3. `AGENTS.md.tmpl` -> `AGENTS.md`
 4. `CONTRIBUTING.md.tmpl` -> `CONTRIBUTING.md`
 5. `README.md.tmpl` -> `README.md`
+6. `SPEC.md.tmpl` -> `SPEC.md` (a skeleton of the Runtime Integration contracts; fill each section in as the SDK implements it)
 
 **Checkpoint:** `git init && git add -A` succeeds. No template syntax in any file.
 
@@ -137,7 +138,7 @@ publish dry-run). Before the generator exists, `cd rust && cargo test && cargo p
 
 ### Phase 5: Conformance & CI
 
-1. Copy `conformance/` from sdk/common (tests + schema)
+1. Copy `conformance/` from this repo (tests + schema)
 2. Initialize per-language conformance runners
 3. Copy `.github/` workflow templates
 4. `rubric-audit.json` -- create initial audit with profile and date
