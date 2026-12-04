@@ -35,6 +35,12 @@ wire_trait() {
   [ "$(check 5E.1)" = false ]
 }
 
+@test "5E.1 fails on a declared but inert trait whose only date format is a timestamp's date-time" {
+  wire_trait
+  echo '{"components":{"schemas":{"A":{"type":"string","format":"date-time"}}}}' > openapi.json
+  [ "$(check 5E.1)" = false ]
+}
+
 @test "5E.1 fails when the trait is only in a comment" {
   printf '// enum appWireFormat {\n' > spec/traits.smithy
   echo '{"components":{"schemas":{"A":{"type":"string","format":"date"}}}}' > openapi.json

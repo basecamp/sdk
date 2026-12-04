@@ -18,15 +18,17 @@ smithy_code() {
 openapi() { [ -f openapi.json ] && jq -e "$1" openapi.json > /dev/null 2>&1; }
 
 # 5E.1 Date formats projected from a wire-format trait (basecamp-sdk SPEC §10, "Date/Time
-# Fields"). A Smithy timestamp already projects format: date-time on its own, so the format
-# alone proves nothing: the trait must be declared, and the OpenAPI must carry what it projects.
+# Fields"). A Smithy timestamp already projects format: date-time on its own, so date-time
+# proves nothing, and a declared but inert trait (the seed's state) leaves only those: the
+# trait must be declared, and the OpenAPI must carry a projection only the trait makes, a
+# format: date or a true x-<app>-date-or-date-time.
 # grep without -q reads the whole stream: under pipefail, -q quitting at the first match
 # would leave the writer to die of SIGPIPE on a large model and fail the pipeline.
 if smithy_code | grep -E '^[[:space:]]*enum[[:space:]]+[A-Za-z0-9_]*[wW]ireFormat\b' > /dev/null \
-  && openapi '[.. | objects | select(.format? == "date" or .format? == "date-time" or (to_entries | any((.key | test("^x-[a-z0-9]+-date-or-date-time$")) and .value == true)))] | length > 0'; then
-  proposed "5E.1" true "wire-format trait declared; openapi.json carries its formats"
+  && openapi '[.. | objects | select(.format? == "date" or (to_entries | any((.key | test("^x-[a-z0-9]+-date-or-date-time$")) and .value == true)))] | length > 0'; then
+  proposed "5E.1" true "wire-format trait declared; openapi.json carries a projection only it makes"
 else
-  proposed "5E.1" false "no wire-format trait in spec/, or no projected date format in openapi.json"
+  proposed "5E.1" false "no wire-format trait in spec/, or no format: date or date-or-date-time marker in openapi.json"
 fi
 
 # shellcheck disable=SC2016 # $e is a jq variable, not a shell one
