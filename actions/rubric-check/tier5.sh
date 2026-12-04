@@ -27,6 +27,7 @@ else
   proposed "5E.1" false "no wire-format trait in spec/, or no projected date format in openapi.json"
 fi
 
+# shellcheck disable=SC2016 # $e is a jq variable, not a shell one
 # 5E.2 Every enum schema is marked open (SPEC §10, "Open Enums"): every non-empty enum list,
 # whatever its type, carries x-<app>-open-enum with the value true.
 if openapi '[.. | objects | select((.enum? | type) == "array" and (.enum | length) > 0)] as $e
