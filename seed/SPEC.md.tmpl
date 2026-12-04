@@ -59,7 +59,10 @@ END
 The continuation is the absolute URL of the next page, resolved against the URL that
 answered: a plain, opaque string. It is checked at both ends: a `Link` off the request's
 origin is refused when produced, and a continuation that is not absolute or not on the
-configured base URL's origin is refused with `usage` before anything is sent. The walk and
+configured base URL's origin, or not on the exact path this call's own path parameters
+build (account included, query aside), is refused with `usage` before anything is sent: one
+saved from another project's list, another operation or another account is never read as
+if it answered this call. The walk and
 its sibling share the first request and the next-link resolution.
 
 ## §10. Type Fidelity
@@ -116,4 +119,7 @@ basecamp-sdk branch `executor-seam`).
 
 A cache-policy request option (`default`, `cacheOnly`, `networkOnly`) under the SDK's own key,
 meaning RFC 9111's request directives one request wide, and `observe`: one generic
-cached-then-fresh combinator over any read that forwards its options.
+cached-then-fresh combinator over any read that forwards its options. An SDK store is
+partitioned by credential or a caller-given identity, so one identity's entry never answers
+another's request (basecamp-sdk SPEC, "Response Cache and Reactive Reads", its "Partition"
+rule, proposed in basecamp/basecamp-sdk#1142).

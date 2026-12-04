@@ -25,7 +25,8 @@ Run the equivalent of `rubric-check` locally:
 - Validate Makefile targets exist
 - Check CI workflow files exist
 
-Record each criterion as pass/fail with notes.
+Record each criterion as pass/fail with notes. Tier 5's static criteria (5E.1, 5E.2, 5F.1)
+are proposed: `rubric-check` reports them with `"proposed": true`, and they are scored `na`.
 
 ### 3. Score Conformance Criteria
 
@@ -71,10 +72,10 @@ Print the scorecard to stdout:
 | T2: Behavioral Contracts | X/Y | Y | A/B |
 | T3: Developer Experience | X/Y | Y | A/B |
 | T4: Infrastructure | X/Y | Y | A/B |
-| T5: Runtime Integration | X/Y | Y | 0/0 |
+| T5: Runtime Integration | X/Y | Y | 0/0 |  (proposed criteria are out of Score and Max)
 | **Total** | **X/Y** | **Y** | **A/B** |
 
-Evidence: X/53 static, X/22 conformance, X/16 manual (counted)
+Evidence: X/53 static, X/22 conformance, X/16 manual (counted; single-language: /42, /20, /14)
 Proposed (na): N
 Audit artifact: rubric-audit.json [present] [fresh]
 ```
@@ -93,6 +94,8 @@ Write the artifact to the repo root:
   }
 }
 ```
+
+Record a proposed (Tier 5) criterion as `{ "pass": null, "na": true, "note": "proposed" }`.
 
 Include ALL manual criteria in the artifact. Static and conformance criteria
 are verified by their respective actions and do not need to appear in the

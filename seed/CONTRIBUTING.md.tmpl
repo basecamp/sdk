@@ -47,6 +47,12 @@ generator: port `rust/generator` from basecamp/basecamp-sdk (its `names.toml` ca
 per-app naming overrides), add it to `members` in `rust/Cargo.toml`, and
 `scripts/check-rust-service-drift.sh` becomes the freshness gate.
 
+The seed's walk page is `WalkPage<T>`, and `Page<T>` is SPEC §8's single-page record.
+basecamp-sdk's generator predates that and emits `Page<…>` for walking methods (and, where
+it has page siblings, `PageRead<…>` for them), so a port renames the types it emits:
+`Page` to `WalkPage` and `PageRead` to `Page`. Until it does, every generated paginated method
+fails to compile against the seeded runtime.
+
 ## Release Process
 
 Releases are managed via `make release VERSION=x.y.z`. See MAKEFILE-CONVENTION.md

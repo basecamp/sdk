@@ -134,8 +134,9 @@ impl<T> WalkPage<T> {
 /// Pass [`Page::next`] back to the same sibling to read the following page. It is a plain
 /// string, so it can be stored and handed back later, but it is opaque: nothing other than
 /// the sibling that produced it should read it. Before a sibling sends anything it must check
-/// that a continuation is an absolute URL on the configured base URL's origin, and when it
-/// produces one, that the `Link` target shares the request's origin.
+/// that a continuation is an absolute URL on the configured base URL's origin, on the exact
+/// path its own path parameters build (account included, query aside), and when it produces
+/// one, that the `Link` target shares the request's origin.
 ///
 /// Unlike [`ListMeta::total_count`], [`Page::total_count`] tells an absent `X-Total-Count`
 /// (`None`) apart from an empty collection (`Some(0)`).

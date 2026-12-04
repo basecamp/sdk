@@ -237,33 +237,9 @@ runs:
           fi
         fi
 
-        # Tier 5 (Runtime Integration) static criteria are PROPOSED (RUBRIC.md, Tier 5): their
-        # sources are unmerged basecamp-sdk branches, so they are reported with "proposed": true
-        # and never change score, total or the critical count. When a source merges, move its
-        # check above this line onto pass/fail and raise total.
-        proposed() { report=$(echo "$report" | jq --arg k "$1" --argjson p "$2" --arg n "$3" '.criteria[$k] = {"pass": $p, "proposed": true, "note": $n}'); }
-
-        # 5E.1 OpenAPI carries date formats (projected from a wireFormat trait)
-        if [ -f openapi.json ] && jq -e '[.. | objects | select(.format? == "date" or .format? == "date-time")] | length > 0' openapi.json > /dev/null 2>&1; then
-          proposed "5E.1" true "openapi.json carries format date or date-time"
-        else
-          proposed "5E.1" false "no format date or date-time in openapi.json"
-        fi
-
-        # 5E.2 Every enum schema is marked open
-        if [ -f openapi.json ] && jq -e '[.. | objects | select(has("enum") and (.type? == "string")) | select((to_entries | map(select(.key | test("^x-[a-z0-9]+-open-enum$")) | .value) | any) | not)] | length == 0' openapi.json > /dev/null 2>&1 \
-          && jq -e '[.. | objects | select(has("enum"))] | length > 0' openapi.json > /dev/null 2>&1; then
-          proposed "5E.2" true "every string enum carries x-<app>-open-enum"
-        else
-          proposed "5E.2" false "openapi.json has no enums, or a string enum without x-<app>-open-enum"
-        fi
-
-        # 5F.1 Visibility trait bridged to x-<app>-visibility
-        if grep -rqE 'specificationExtension\(as: "x-[a-z0-9]+-visibility"\)' --include="*.smithy" spec 2>/dev/null; then
-          proposed "5F.1" true "visibility trait found in spec/"
-        else
-          proposed "5F.1" false "no x-<app>-visibility trait in spec/"
-        fi
+        # Tier 5 (Runtime Integration) static criteria are proposed: tier5.sh reports them with
+        # "proposed": true, and they never change score, total or the critical count.
+        report=$(jq -c --argjson t5 "$(bash "$GITHUB_ACTION_PATH/tier5.sh")" '.criteria += $t5' <<< "$report")
 
         echo "score=$score" >> "$GITHUB_OUTPUT"
         echo "total=$total" >> "$GITHUB_OUTPUT"

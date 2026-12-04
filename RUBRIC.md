@@ -290,7 +290,7 @@ No critical criteria are skipped in any language.
 
 What an app with its own network runtime (a stale-while-revalidate cache, several signed-in identities, optimistic writes) or an agent or CLI needs from an SDK so it never hand-writes an API method over the models: read one page at a time, tell its own transport something about one call, put its own runtime above the SDK's retry and auth loop, ask for a cache-only or cached-then-fresh read, and get dates, enums and first-party operations described in the OpenAPI rather than guessed from names.
 
-The contracts live in basecamp-sdk's `SPEC.md`, cited here by section name. While a section is still on an unmerged basecamp-sdk branch its criteria are **proposed** (the Status column, with the PR that carries it): reported in a scorecard, scored as `na`, and not counted toward a score until the PR merges and the marker is dropped from this table. That keeps a contract still under review from failing every SDK's audit, and keeps the tier's shape visible before it binds.
+The contracts live in basecamp-sdk's `SPEC.md`, cited here by section name. While a section is still on an unmerged basecamp-sdk branch its criteria are **proposed** (the `Status:` line above each table, with the PR that carries it): reported in a scorecard, scored as `na`, and not counted toward a score until the PR merges and that line drops "proposed". In `rubric-audit.json` a proposed criterion is recorded as `{"pass": null, "na": true, "note": "proposed"}`. That keeps a contract still under review from failing every SDK's audit, and keeps the tier's shape visible before it binds.
 
 Tier 5's conformance rows have no cases in this repository's `conformance/tests/` yet: they are on the basecamp-sdk branches each section names, and are ported here as each merges, which is also when the row stops being proposed.
 
@@ -304,7 +304,7 @@ Source: SPEC §8, "Single-Page Reads". Status: proposed (basecamp/basecamp-sdk#1
 |---|-----------|---------|----------|----------|
 | 5A.1 | Every `Link`-paginated operation has a generated page sibling (`listPage`, `list_page`, `ListPage`) answering SPEC §8's `Page<T>` record: `items`, `next` (a plain-string continuation), `totalCount` (null when absent, unlike `ListMeta`), `hasNext` | all | | manual |
 | 5A.2 | A page read sends exactly one request (plus the retries §7 allows a GET); a continuation is sent verbatim and wins over the call's filters and `page`; an empty one reads the first page | all | | conformance |
-| 5A.3 | Continuations are origin-checked at both ends: a `Link` off the request's origin is refused when the page is produced, and a continuation that is not absolute or not on the configured base URL's origin is refused with `usage` before any request is sent | all | | conformance |
+| 5A.3 | Continuations are checked at both ends: a `Link` off the request's origin is refused when the page is produced, and a continuation that is not absolute, not on the configured base URL's origin, or not on the exact path this call's own path parameters build (account included, query aside) is refused with `usage` before any request is sent | all | | conformance |
 | 5A.4 | The walk and its page sibling share one code path: the same first request and the same next-link resolution and same-origin check | all | | manual |
 
 ### 5B. Per-Call Request Options (4)
@@ -338,7 +338,7 @@ The SPEC defines the policy key and `observe` for Swift, Kotlin and TypeScript, 
 | # | Criterion | Profile | Critical | Evidence |
 |---|-----------|---------|----------|----------|
 | 5D.1 | `cache_miss` is an error code: a 504 answering a request that carried `Cache-Control: only-if-cached` maps to it, not retryable and never retried | all | | conformance |
-| 5D.2 | A cache-policy request option (`default`, `cacheOnly`, `networkOnly`) under the SDK's own key, meaning RFC 9111's directives one request wide; with no SDK store it is sent as `Cache-Control`, and it reaches the transport or executor with the other options | all | | manual |
+| 5D.2 | A cache-policy request option (`default`, `cacheOnly`, `networkOnly`) under the SDK's own key, meaning RFC 9111's directives one request wide; with no SDK store it is sent as `Cache-Control`, and it reaches the transport or executor with the other options. An SDK store serving it is partitioned by credential or caller-given identity, so one identity's entry never answers, or lends validators to, another's request (#1142) | all | | manual |
 | 5D.3 | `observe`, one generic cached-then-fresh combinator over any read that forwards its options: a cache emission when something is stored, a network emission that always comes (with `notModified`), stale-on-error, cancellation reaching the request in flight | all | | manual |
 
 ### 5E. Typed Dates and Open Enums (3)
@@ -394,10 +394,12 @@ Tier 5's 20 are all proposed today (see that tier), so a scorecard counts 91 (si
 | T2: Behavioral Contracts | /27 | 27 | /4 |
 | T3: Developer Experience | /21 | 21 | /1 |
 | T4: Infrastructure | /27 | 27 | /1 |
-| T5: Runtime Integration | /20 | 20 | /0 |
-| **Total** | **/111** | **111** | **10/10** |
+| T5: Runtime Integration | /0 | 0 | /0 |
+| **Total** | **/91** | **91** | **10/10** |
 
-Evidence: /56 static, /28 conformance, /27 manual
+These are the counted figures while all of Tier 5 is proposed. As each Tier 5 criterion binds, add it to T5's Score and Max, the total and its evidence count; with every one binding they read /20, /111 and /56 static, /28 conformance, /27 manual.
+
+Evidence: /53 static, /22 conformance, /16 manual
 Proposed (scored na, not counted): N
 Waivers: N (0 critical, N non-critical)
 Audit artifact: rubric-audit.json [present|missing] [fresh|stale]
@@ -414,10 +416,12 @@ Audit artifact: rubric-audit.json [present|missing] [fresh|stale]
 | T2: Behavioral Contracts | /25 | 25 | /4 |
 | T3: Developer Experience | /21 | 21 | /1 |
 | T4: Infrastructure | /17 | 17 | /1 |
-| T5: Runtime Integration | /20 | 20 | /0 |
-| **Total** | **/96** | **96** | **9/9** |
+| T5: Runtime Integration | /0 | 0 | /0 |
+| **Total** | **/76** | **76** | **9/9** |
 
-Evidence: /45 static, /26 conformance, /25 manual
+These are the counted figures while all of Tier 5 is proposed. As each Tier 5 criterion binds, add it to T5's Score and Max, the total and its evidence count; with every one binding they read /20, /96 and /45 static, /26 conformance, /25 manual.
+
+Evidence: /42 static, /20 conformance, /14 manual
 Proposed (scored na, not counted): N
 Waivers: N (0 critical, N non-critical)
 Audit artifact: rubric-audit.json [present|missing] [fresh|stale]

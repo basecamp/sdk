@@ -125,7 +125,9 @@ Initialize each language in parallel -- they are independent of each other.
    compilable crate (`rust/sdk/`) with an empty `src/generated/` tree; the runtime —
    client, auth, errors, hooks, retry, pagination, security — is already there.
 2. Port `rust/generator` from basecamp/basecamp-sdk, add `"generator"` to `members` in
-   `rust/Cargo.toml`, and adapt its `names.toml`.
+   `rust/Cargo.toml`, and adapt its `names.toml`. Rename the types it emits to the seed's:
+   walks return `WalkPage<…>` here, where basecamp-sdk's generator writes `Page<…>`, and
+   SPEC §8's page siblings return `Page<…>`, where it writes `PageRead<…>`.
 3. `cd rust && cargo generate-lockfile` and commit `Cargo.lock`. Every `rs-*` target
    passes `--locked`, so the lockfile must already know the generator: one generated
    before the workspace gained that member fails the next step with "the lock file
