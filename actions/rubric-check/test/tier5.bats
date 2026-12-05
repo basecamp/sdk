@@ -129,6 +129,26 @@ wire_trait() {
   [ "$(check 5E.2)" = true ]
 }
 
+@test "5E.2 passes on a marked anyOf wrapper whose open branch is the boolean schema true" {
+  echo '{"components":{"schemas":{"A":{"anyOf":[{"type":"string","enum":["a"]},true],"x-app-open-enum":true}}}}' > openapi.json
+  [ "$(check 5E.2)" = true ]
+}
+
+@test "5E.2 passes on a marked anyOf wrapper whose open branch is the empty schema" {
+  echo '{"components":{"schemas":{"A":{"anyOf":[{"type":"string","enum":["a"]},{}],"x-app-open-enum":true}}}}' > openapi.json
+  [ "$(check 5E.2)" = true ]
+}
+
+@test "5E.2 fails on a marked anyOf wrapper whose other branch is the boolean schema false" {
+  echo '{"components":{"schemas":{"A":{"anyOf":[{"type":"string","enum":["a"]},false],"x-app-open-enum":true}}}}' > openapi.json
+  [ "$(check 5E.2)" = false ]
+}
+
+@test "5E.2 fails on a marked anyOf wrapper whose other branch is a closed value inside allOf" {
+  echo '{"components":{"schemas":{"A":{"anyOf":[{"type":"string","enum":["a"]},{"allOf":[{"const":"b"}]}],"x-app-open-enum":true}}}}' > openapi.json
+  [ "$(check 5E.2)" = false ]
+}
+
 @test "5E.2 fails on a marked anyOf wrapper whose other branch is a const" {
   echo '{"components":{"schemas":{"A":{"anyOf":[{"type":"string","enum":["a"]},{"const":"b"}],"x-app-open-enum":true}}}}' > openapi.json
   [ "$(check 5E.2)" = false ]

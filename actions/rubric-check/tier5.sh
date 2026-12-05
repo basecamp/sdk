@@ -36,14 +36,18 @@ fi
 # whatever its type, is marked with x-<app>-open-enum: true, in one of two forms. The bare
 # form carries the marker beside the list. The anyOf form (basecamp-sdk since #1154) puts the
 # list in one branch of an anyOf and the marker on the wrapper, beside the anyOf, with another
-# branch that admits any other value (no enum, no const, and a type, if it names one, other
-# than null, in either the string or the 3.1 array spelling): the list counts as
-# marked only when it is a direct anyOf branch of a marked wrapper that has such a branch. A
-# marker on any farther ancestor does not mark it, and neither does a wrapper whose other
-# branches only add fixed values or null, which leaves the set closed.
+# branch that admits any other value. That branch is recognized by an allowlist, not by
+# ruling out closed spellings one at a time: the boolean schema true, or an object carrying
+# nothing but annotations (title, description) and at most a type that names something besides
+# null (in the string or the OpenAPI 3.1 array spelling), such as {"type": "string"} or {}. Any
+# other branch (an enum, a const, a null-only type, an allOf, a pattern) is not counted as
+# open, even where it might be: a false here asks for the idiom SPEC §10 shows. The list counts
+# as marked only when it is a direct anyOf branch of a marked wrapper with such a branch; a
+# marker on any farther ancestor does not mark it.
 if openapi 'def marked: to_entries | any((.key | test("^x-[a-z0-9]+-open-enum$")) and .value == true);
-    def open_branch: type == "object" and (has("enum") | not) and (has("const") | not)
-      and ([.type // empty] | flatten | length == 0 or any(. != "null"));
+    def open_branch: . == true
+      or (type == "object" and ((keys - ["type", "title", "description"]) | length) == 0
+        and ([.type // empty] | flatten | length == 0 or any(. != "null")));
     def open_wrapper: marked and (.anyOf | type) == "array" and (.anyOf | any(open_branch));
     . as $d
     | [paths(type == "object" and (.enum | type) == "array" and (.enum | length) > 0)] as $e
