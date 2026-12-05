@@ -31,14 +31,26 @@ else
   proposed "5E.1" false "no wire-format trait in spec/, or no format: date or date-or-date-time marker in openapi.json"
 fi
 
-# shellcheck disable=SC2016 # $e is a jq variable, not a shell one
+# shellcheck disable=SC2016 # $p, $d and $e are jq variables, not shell ones
 # 5E.2 Every enum schema is marked open (SPEC §10, "Open Enums"): every non-empty enum list,
-# whatever its type, carries x-<app>-open-enum with the value true.
-if openapi '[.. | objects | select((.enum? | type) == "array" and (.enum | length) > 0)] as $e
-    | ($e | length) > 0 and ($e | all(to_entries | any((.key | test("^x-[a-z0-9]+-open-enum$")) and .value == true)))'; then
-  proposed "5E.2" true "every enum carries x-<app>-open-enum: true"
+# whatever its type, is marked with x-<app>-open-enum: true, in one of two forms. The bare
+# form carries the marker beside the list. The anyOf form (basecamp-sdk since #1154) puts the
+# list in one branch of an anyOf and the marker on the wrapper, beside the anyOf, with another
+# branch that has no enum to admit any other value: the list counts as marked only when it is
+# a direct anyOf branch of a marked wrapper that has such a branch. A marker on any farther
+# ancestor, or a wrapper whose only branches are enum lists, does not mark it.
+if openapi 'def marked: to_entries | any((.key | test("^x-[a-z0-9]+-open-enum$")) and .value == true);
+    def open_wrapper: marked and (.anyOf | type) == "array" and (.anyOf | any(type == "object" and (has("enum") | not)));
+    . as $d
+    | [paths(type == "object" and (.enum | type) == "array" and (.enum | length) > 0)] as $e
+    | ($e | length) > 0
+      and ($e | all(. as $p
+        | ($d | getpath($p) | marked)
+          or (($p | length) >= 2 and $p[-2] == "anyOf" and ($p[-1] | type) == "number"
+            and ($d | getpath($p[:-2]) | open_wrapper))))'; then
+  proposed "5E.2" true "every enum carries x-<app>-open-enum: true, beside its list or on its anyOf wrapper"
 else
-  proposed "5E.2" false "openapi.json has no enum, or an enum without x-<app>-open-enum: true"
+  proposed "5E.2" false "openapi.json has no enum, or an enum marked neither beside its list nor on an anyOf wrapper with an open branch"
 fi
 
 # 5F.1 Visibility trait bridged to x-<app>-visibility (SPEC §5, "Internal Operations"), and

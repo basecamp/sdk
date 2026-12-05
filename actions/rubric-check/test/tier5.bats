@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 # tier5.sh: the proposed Tier 5 static checks (5E.1, 5E.2, 5F.1), run against fixture repos.
+# 5E.2 has fixtures for both open-enum forms: the bare list beside its marker, and the anyOf
+# wrapper carrying the marker around the list (basecamp-sdk since #1154).
 
 setup() {
   SCRIPT="$BATS_TEST_DIRNAME/../tier5.sh"
@@ -83,6 +85,47 @@ wire_trait() {
 
 @test "5E.2 fails on an open-enum marker that is not literally true" {
   echo '{"components":{"schemas":{"A":{"type":"string","enum":["a"],"x-app-open-enum":"false"},"B":{"type":"string","enum":["b"],"x-app-open-enum":0}}}}' > openapi.json
+  [ "$(check 5E.2)" = false ]
+}
+
+@test "5E.2 passes on the anyOf form, marked on the wrapper" {
+  # basecamp-sdk's shape since #1154: the list in one branch, any string in the other.
+  echo '{"components":{"schemas":{"A":{"anyOf":[{"type":"string","enum":["a","b"]},{"type":"string"}],"x-app-open-enum":true}}}}' > openapi.json
+  [ "$(check 5E.2)" = true ]
+}
+
+@test "5E.2 passes on a document mixing the bare and anyOf forms" {
+  echo '{"components":{"schemas":{"A":{"type":"string","enum":["a"],"x-app-open-enum":true},"B":{"anyOf":[{"type":"string","enum":["b"]},{"type":"string"}],"x-app-open-enum":true}}}}' > openapi.json
+  [ "$(check 5E.2)" = true ]
+}
+
+@test "5E.2 fails on the anyOf form with no marker" {
+  echo '{"components":{"schemas":{"A":{"anyOf":[{"type":"string","enum":["a"]},{"type":"string"}]}}}}' > openapi.json
+  [ "$(check 5E.2)" = false ]
+}
+
+@test "5E.2 fails on an anyOf wrapper whose marker is not literally true" {
+  echo '{"components":{"schemas":{"A":{"anyOf":[{"type":"string","enum":["a"]},{"type":"string"}],"x-app-open-enum":"true"}}}}' > openapi.json
+  [ "$(check 5E.2)" = false ]
+}
+
+@test "5E.2 fails on a marked anyOf wrapper with no open branch" {
+  echo '{"components":{"schemas":{"A":{"anyOf":[{"type":"string","enum":["a"]},{"type":"string","enum":["b"]}],"x-app-open-enum":true}}}}' > openapi.json
+  [ "$(check 5E.2)" = false ]
+}
+
+@test "5E.2 fails when the marker is on an ancestor farther than the anyOf wrapper" {
+  echo '{"components":{"schemas":{"A":{"type":"object","x-app-open-enum":true,"properties":{"s":{"anyOf":[{"type":"string","enum":["a"]},{"type":"string"}]}}}}}}' > openapi.json
+  [ "$(check 5E.2)" = false ]
+}
+
+@test "5E.2 fails on a marked oneOf wrapper" {
+  echo '{"components":{"schemas":{"A":{"oneOf":[{"type":"string","enum":["a"]},{"type":"string"}],"x-app-open-enum":true}}}}' > openapi.json
+  [ "$(check 5E.2)" = false ]
+}
+
+@test "5E.2 fails on a document with no enum" {
+  echo '{"components":{"schemas":{"A":{"type":"string"}}}}' > openapi.json
   [ "$(check 5E.2)" = false ]
 }
 
