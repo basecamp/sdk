@@ -36,11 +36,13 @@ fi
 # whatever its type, is marked with x-<app>-open-enum: true, in one of two forms. The bare
 # form carries the marker beside the list. The anyOf form (basecamp-sdk since #1154) puts the
 # list in one branch of an anyOf and the marker on the wrapper, beside the anyOf, with another
-# branch that has no enum to admit any other value: the list counts as marked only when it is
-# a direct anyOf branch of a marked wrapper that has such a branch. A marker on any farther
-# ancestor, or a wrapper whose only branches are enum lists, does not mark it.
+# branch that admits any other value (no enum, no const, not type null): the list counts as
+# marked only when it is a direct anyOf branch of a marked wrapper that has such a branch. A
+# marker on any farther ancestor does not mark it, and neither does a wrapper whose other
+# branches only add fixed values or null, which leaves the set closed.
 if openapi 'def marked: to_entries | any((.key | test("^x-[a-z0-9]+-open-enum$")) and .value == true);
-    def open_wrapper: marked and (.anyOf | type) == "array" and (.anyOf | any(type == "object" and (has("enum") | not)));
+    def open_branch: type == "object" and (has("enum") | not) and (has("const") | not) and .type != "null";
+    def open_wrapper: marked and (.anyOf | type) == "array" and (.anyOf | any(open_branch));
     . as $d
     | [paths(type == "object" and (.enum | type) == "array" and (.enum | length) > 0)] as $e
     | ($e | length) > 0

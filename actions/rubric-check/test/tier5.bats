@@ -114,6 +114,16 @@ wire_trait() {
   [ "$(check 5E.2)" = false ]
 }
 
+@test "5E.2 fails on a marked anyOf wrapper whose other branch only admits null" {
+  echo '{"components":{"schemas":{"A":{"anyOf":[{"type":"string","enum":["a"]},{"type":"null"}],"x-app-open-enum":true}}}}' > openapi.json
+  [ "$(check 5E.2)" = false ]
+}
+
+@test "5E.2 fails on a marked anyOf wrapper whose other branch is a const" {
+  echo '{"components":{"schemas":{"A":{"anyOf":[{"type":"string","enum":["a"]},{"const":"b"}],"x-app-open-enum":true}}}}' > openapi.json
+  [ "$(check 5E.2)" = false ]
+}
+
 @test "5E.2 fails when the marker is on an ancestor farther than the anyOf wrapper" {
   echo '{"components":{"schemas":{"A":{"type":"object","x-app-open-enum":true,"properties":{"s":{"anyOf":[{"type":"string","enum":["a"]},{"type":"string"}]}}}}}}' > openapi.json
   [ "$(check 5E.2)" = false ]
