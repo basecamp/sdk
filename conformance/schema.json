@@ -68,7 +68,8 @@
             "type": "integer",
             "description": "Delay in milliseconds before responding"
           }
-        }
+        },
+        "additionalProperties": false
       }
     },
     "assertions": {
@@ -123,6 +124,7 @@
             "description": "PROPOSED with requestQueryAbsent (basecamp/basecamp-sdk#1145): the 0-based index of the captured request the assertion reads; negative values index from the end (-1 = last request). Default 0. basecamp-sdk's schema also applies it to its other per-request assertions; this schema states it only for requestQueryAbsent, since the runners here read no index."
           }
         },
+        "additionalProperties": false,
         "allOf": [
           {
             "if": { "properties": { "type": { "const": "requestQueryAbsent" } } },
@@ -151,7 +153,8 @@
           "type": "integer",
           "description": "Override the maximum number of items to fetch across all pages"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "tags": {
       "type": "array",
@@ -160,5 +163,6 @@
         "type": "string"
       }
     }
-  }
+  },
+  "additionalProperties": false
 }
