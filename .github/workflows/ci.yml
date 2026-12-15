@@ -74,6 +74,67 @@ jobs:
       - name: shellcheck (rendered scripts)
         run: find .rendered/scripts -type f -name '*.sh' -print0 | xargs -0 -r shellcheck
 
+  go-fragment:
+    # The Go fragment compiles on its own once rendered, so its tests (the §9
+    # security baseline in seed/SPEC.md.tmpl) run before it merges. It builds on the
+    # go directive go.mod.tmpl declares, so a newer stdlib call fails here.
+    name: Rendered Go fragment
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.23'
+          cache: false
+
+      - name: Render seed/ with fixture values
+        run: hack/render-seed.sh .rendered
+
+      - name: build, vet, gofmt, test
+        working-directory: .rendered/go
+        env:
+          # The fragment ships no go.sum.
+          GOFLAGS: -mod=mod
+          GOTOOLCHAIN: local
+        run: |
+          go build ./...
+          go vet ./...
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then echo "::error::gofmt: $unformatted"; exit 1; fi
+          go test -race -count=1 -timeout 120s ./...
+
+  ts-fragment:
+    # The TypeScript fragment type-checks and runs on its own once rendered, with the
+    # devDependencies package.json.tmpl pins, so its tests run before it merges.
+    name: Rendered TypeScript fragment
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+
+      - name: Render seed/ with fixture values
+        run: hack/render-seed.sh .rendered
+
+      - name: install, typecheck, test, build
+        working-directory: .rendered/typescript
+        run: |
+          npm install --no-audit --no-fund --ignore-scripts
+          npm run typecheck
+          npm test
+          npm run build
+
   rust-scaffold:
     # seed/rust/ is the one scaffold that is a complete crate (AGENTS.md), so it is
     # the one that can be compiled before it merges: the rendered workspace must
