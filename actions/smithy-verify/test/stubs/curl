@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Stub curl for the install-smithy tests. Every invocation is appended to $CURL_LOG.
+# Writes $CURL_FIXTURE to the path given with -o; exits 22 (curl -f's HTTP error)
+# without writing anything when CURL_FAIL=1.
+set -euo pipefail
+echo "$*" >> "$CURL_LOG"
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift ;;
+  esac
+  shift
+done
+[ "${CURL_FAIL:-0}" != 1 ] || exit 22
+cp "$CURL_FIXTURE" "$out"
