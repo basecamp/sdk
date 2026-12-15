@@ -26,8 +26,14 @@ We will acknowledge your report within 48 hours and aim to provide a fix within 
 This SDK follows these security practices:
 
 - **HTTPS enforcement**: All API requests require HTTPS (except localhost for testing)
+- **One origin for the credential**: Every request URL is built at one point from the base URL and must keep its origin (scheme, host, port); the credential is attached there and nowhere else
+- **No redirects followed**: A 3xx answering an API request comes back as an error, so no redirect can carry the credential or a request body to another origin, and a redirected write is never resent
 - **Same-origin validation**: Pagination URLs are validated against the base URL to prevent SSRF
-- **Header redaction**: Sensitive headers (Authorization, Cookie) are redacted in logs
+- **Bounded `Retry-After`**: A `Retry-After` longer than the client's ceiling (60 seconds by default) is returned to the caller on the error instead of being slept
+- **Idempotent retries only**: `POST` and `PATCH` are sent once unless the operation is marked idempotent
+- **Path parameters as single segments**: Each path parameter is percent-encoded as one segment; empty, `.` and `..` values, and non-integer values for integer parameters, are refused before sending
+- **Webhook verification**: Signatures are HMAC-SHA256, compared in constant time; an empty secret or signature never verifies
+- **Header redaction**: Sensitive headers (Authorization, Cookie, Set-Cookie, X-API-Key, X-CSRF-Token) are redacted in logs
 - **Message truncation**: Error messages are truncated to prevent unbounded memory growth
 - **No credential storage**: The SDK never persists credentials to disk
 - **Dependency scanning**: Automated vulnerability scanning via Trivy, govulncheck, npm audit, bundler-audit, cargo deny
