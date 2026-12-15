@@ -11,6 +11,7 @@ var sensitiveHeaders = map[string]bool{
 	"cookie":        true,
 	"set-cookie":    true,
 	"x-api-key":     true,
+	"x-csrf-token":  true,
 }
 
 // RedactHeaders returns a copy of headers with sensitive values replaced.

@@ -12,9 +12,9 @@ type Hooks interface {
 // NoopHooks is a no-op implementation of Hooks.
 type NoopHooks struct{}
 
-func (NoopHooks) OnRequestStart(string, string, int)               {}
-func (NoopHooks) OnRequestEnd(string, string, int, int)            {}
-func (NoopHooks) OnRetry(string, string, int, error, float64)      {}
+func (NoopHooks) OnRequestStart(string, string, int)          {}
+func (NoopHooks) OnRequestEnd(string, string, int, int)       {}
+func (NoopHooks) OnRetry(string, string, int, error, float64) {}
 
 // ChainHooks composes multiple Hooks implementations.
 type ChainHooks struct {

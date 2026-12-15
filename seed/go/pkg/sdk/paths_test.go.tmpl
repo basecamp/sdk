@@ -1,0 +1,69 @@
+package sdk
+
+import "testing"
+
+func TestPathSegment(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"abc", "abc"},
+		{"A-z_0.9~", "A-z_0.9~"},
+		{"a/b", "a%2Fb"},
+		{"a?b", "a%3Fb"},
+		{"a#b", "a%23b"},
+		{"100%", "100%25"},
+		{"a b", "a%20b"},
+		{"a:b@c&d=e+f$g,h;i", "a%3Ab%40c%26d%3De%2Bf%24g%2Ch%3Bi"},
+		{"...", "..."},
+		{".a", ".a"},
+		{"%2e%2e", "%252e%252e"},
+		{"café", "caf%C3%A9"},
+		{"\x00\n", "%00%0A"},
+	}
+	for _, tt := range tests {
+		got, err := PathSegment(tt.in)
+		if err != nil || got != tt.want {
+			t.Errorf("PathSegment(%q) = %q, %v; want %q", tt.in, got, err, tt.want)
+		}
+	}
+	for _, bad := range []string{"", ".", ".."} {
+		if _, err := PathSegment(bad); err == nil {
+			t.Errorf("PathSegment(%q) succeeded, want usage error", bad)
+		} else if sdkErr := asError(t, err); sdkErr.Code != CodeUsage {
+			t.Errorf("PathSegment(%q) code = %q, want %q", bad, sdkErr.Code, CodeUsage)
+		}
+	}
+}
+
+func TestIntegerPathParam(t *testing.T) {
+	type accountID int64
+	good := []struct {
+		in   any
+		want string
+	}{
+		{42, "42"},
+		{int8(-8), "-8"},
+		{int16(16), "16"},
+		{int32(32), "32"},
+		{int64(9007199254740993), "9007199254740993"},
+		{uint(7), "7"},
+		{uint8(8), "8"},
+		{uint16(16), "16"},
+		{uint32(32), "32"},
+		{uint64(18446744073709551615), "18446744073709551615"},
+		{"123", "123"},
+		{"007", "007"},
+	}
+	for _, tt := range good {
+		got, err := IntegerPathParam(tt.in)
+		if err != nil || got != tt.want {
+			t.Errorf("IntegerPathParam(%#v) = %q, %v; want %q", tt.in, got, err, tt.want)
+		}
+	}
+	bad := []any{"", "12a", "+5", "-5", " 5", "1.0", "1e3", "٥", "1/2", 1.0, float32(2), true, nil, accountID(5), []byte("5")}
+	for _, in := range bad {
+		if _, err := IntegerPathParam(in); err == nil {
+			t.Errorf("IntegerPathParam(%#v) succeeded, want usage error", in)
+		} else if sdkErr := asError(t, err); sdkErr.Code != CodeUsage {
+			t.Errorf("IntegerPathParam(%#v) code = %q, want %q", in, sdkErr.Code, CodeUsage)
+		}
+	}
+}

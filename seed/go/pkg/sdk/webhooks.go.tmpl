@@ -1,0 +1,26 @@
+package sdk
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+)
+
+// ComputeWebhookSignature returns the hex-encoded HMAC-SHA256 of payload
+// under secret.
+func ComputeWebhookSignature(payload []byte, secret string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(payload)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// VerifyWebhookSignature reports whether signature is the hex-encoded
+// HMAC-SHA256 of payload under secret, compared in constant time. It
+// returns false when secret or signature is empty.
+func VerifyWebhookSignature(payload []byte, signature, secret string) bool {
+	if secret == "" || signature == "" {
+		return false
+	}
+	expected := ComputeWebhookSignature(payload, secret)
+	return hmac.Equal([]byte(expected), []byte(signature))
+}

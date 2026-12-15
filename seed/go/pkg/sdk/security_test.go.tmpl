@@ -1,0 +1,30 @@
+package sdk
+
+import (
+	"net/http"
+	"testing"
+)
+
+func TestRedactHeaders(t *testing.T) {
+	h := http.Header{}
+	h.Set("Authorization", "Bearer secret")
+	h.Set("Cookie", "a=b")
+	h.Set("Set-Cookie", "a=b")
+	h.Set("X-API-Key", "k")
+	h.Set("X-CSRF-Token", "csrf")
+	h.Set("Accept", "application/json")
+
+	got := RedactHeaders(h)
+
+	for _, name := range []string{"Authorization", "Cookie", "Set-Cookie", "X-Api-Key", "X-Csrf-Token"} {
+		if v := got.Get(name); v != "[REDACTED]" {
+			t.Errorf("%s = %q, want [REDACTED]", name, v)
+		}
+	}
+	if v := got.Get("Accept"); v != "application/json" {
+		t.Errorf("Accept = %q, want it unchanged", v)
+	}
+	if v := h.Get("X-CSRF-Token"); v != "csrf" {
+		t.Errorf("input header changed to %q", v)
+	}
+}

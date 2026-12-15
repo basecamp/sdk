@@ -2,10 +2,10 @@ package sdk
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
-	"strings"
 )
 
 // ListMeta holds pagination metadata from response headers.
@@ -39,9 +39,11 @@ func parseLinkNext(header string) string {
 	return ""
 }
 
-// IsSameOrigin validates that a URL shares the same origin as a base URL.
-// Relative URLs are resolved against base before comparison.
-// Used to prevent SSRF when following pagination links.
+// IsSameOrigin reports whether target has the same origin as base: scheme,
+// host and port, with an absent port meaning the scheme's default and the
+// host compared case-insensitively in ASCII only. A relative target is
+// resolved against base first. Used to keep the credential and pagination
+// on the configured origin.
 func IsSameOrigin(base, target string) bool {
 	baseURL, err := url.Parse(base)
 	if err != nil {
@@ -51,9 +53,42 @@ func IsSameOrigin(base, target string) bool {
 	if err != nil {
 		return false
 	}
+	baseOrigin, ok := origin(baseURL)
+	if !ok {
+		return false
+	}
+	targetOrigin, ok := origin(baseURL.ResolveReference(targetURL))
+	return ok && baseOrigin == targetOrigin
+}
 
-	resolved := baseURL.ResolveReference(targetURL)
+// origin returns u's scheme and host:port in a comparable form, or false
+// when u has no host or a scheme without a known default port.
+func origin(u *url.URL) (string, bool) {
+	scheme := asciiLower(u.Scheme)
+	host := asciiLower(u.Hostname())
+	if host == "" {
+		return "", false
+	}
+	port := u.Port()
+	if port == "" {
+		switch scheme {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		default:
+			return "", false
+		}
+	}
+	return scheme + "://" + net.JoinHostPort(host, port), true
+}
 
-	return strings.EqualFold(baseURL.Scheme, resolved.Scheme) &&
-		strings.EqualFold(baseURL.Host, resolved.Host)
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
 }
