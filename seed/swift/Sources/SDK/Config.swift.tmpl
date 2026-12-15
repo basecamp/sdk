@@ -28,6 +28,7 @@ public struct {{.SwiftPackage}}Config: Sendable {
 
     /// Longest Retry-After, in seconds, waited out before a retry. A longer one
     /// surfaces as the response's error at once, and the request is not resent.
+    /// Values past about 584 years, the longest sleep Task.sleep takes, count as that.
     public let maxRetryAfter: TimeInterval
 
     public init(

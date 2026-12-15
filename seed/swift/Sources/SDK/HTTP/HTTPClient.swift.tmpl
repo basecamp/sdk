@@ -83,9 +83,12 @@ package final class HTTPClient: Sendable {
             }
 
             // A Retry-After over the ceiling is not slept: the error surfaces now,
-            // carrying the value, and the request is not resent.
+            // carrying the value, and the request is not resent. So is one too long
+            // for Task.sleep's nanoseconds, whatever the configured ceiling.
             let retryAfter = Security.parseRetryAfter(httpResponse.value(forHTTPHeaderField: "Retry-After"))
-            let overCeiling = retryAfter.map { TimeInterval($0) > config.maxRetryAfter } ?? false
+            let overCeiling = retryAfter.map {
+                !(TimeInterval($0) <= config.maxRetryAfter && TimeInterval($0) <= Self.maxSleep)
+            } ?? false
 
             if [429, 503].contains(statusCode), attempt < maxAttempts, !overCeiling {
                 let delay = retryAfter.map { TimeInterval($0) } ?? Self.backoff(attempt)
@@ -113,6 +116,9 @@ package final class HTTPClient: Sendable {
     private static func backoff(_ attempt: Int) -> TimeInterval {
         TimeInterval(1 << (attempt - 1)) + Double.random(in: 0...0.1)
     }
+
+    /// The longest delay, in whole seconds, whose nanoseconds fit in a UInt64.
+    private static let maxSleep = TimeInterval(UInt64.max / 1_000_000_000)
 
     private static func nanoseconds(_ seconds: TimeInterval) -> UInt64 {
         UInt64(seconds * 1_000_000_000)
