@@ -549,7 +549,17 @@ impl AccountClient {
                         }
                         return Err(cause);
                     }
-                    if eligible && attempt < attempts && retry.retry_on.contains(&status.as_u16()) {
+                    // A wait past the ceiling is not slept: the response is handed back
+                    // as its error, carrying the server's value.
+                    let waitable = retry_after.is_none_or(|seconds| {
+                        Duration::from_secs(u64::from(seconds))
+                            <= self.shared.config.max_retry_after
+                    });
+                    if eligible
+                        && attempt < attempts
+                        && waitable
+                        && retry.retry_on.contains(&status.as_u16())
+                    {
                         let cause = Error::from_response(status, response.headers(), &[]);
                         crate::hooks::guarded(|| {
                             hooks.on_request_end(
@@ -1108,6 +1118,83 @@ mod tests {
         assert!(error.is_deadline_exceeded(), "{error:?}");
         assert_eq!(http.sent.lock().unwrap().len(), 1);
         assert_eq!(counting.retries.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_retry_after_past_the_ceiling_is_handed_back_not_slept() {
+        let http = Arc::new(Scripted::new(vec![
+            (429, vec![("retry-after", "86400")], ""),
+            (200, vec![], r#"{"id": 1}"#),
+        ]));
+        let account = client(http.clone());
+        let error = tokio::time::timeout(
+            Duration::from_secs(5),
+            account.execute(account.operation(&GET_WIDGET, &[&1])),
+        )
+        .await
+        .expect("a day-long Retry-After was slept")
+        .unwrap_err();
+        assert_eq!(error.code(), ErrorCode::RateLimit, "{error:?}");
+        assert_eq!(error.retry_after(), Some(86_400));
+        assert_eq!(http.sent.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_retry_after_at_the_ceiling_is_waited_out() {
+        let http = Arc::new(Scripted::new(vec![
+            (429, vec![("retry-after", "60")], ""),
+            (200, vec![], r#"{"id": 1}"#),
+        ]));
+        let account = client(http.clone());
+        let started = tokio::time::Instant::now();
+        let response = account
+            .execute(account.operation(&GET_WIDGET, &[&1]))
+            .await
+            .unwrap();
+        assert_eq!(response.status, StatusCode::OK);
+        assert!(started.elapsed() >= crate::config::DEFAULT_MAX_RETRY_AFTER);
+        assert_eq!(http.sent.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_retry_after_ceiling_is_the_configured_one() {
+        let account = |http: Arc<Scripted>| {
+            Client::builder(Config {
+                max_jitter: Duration::ZERO,
+                max_retry_after: Duration::from_secs(1),
+                ..Default::default()
+            })
+            .access_token("secret")
+            .http_client(http)
+            .build()
+            .unwrap()
+            .for_account("999")
+        };
+        let waited = Arc::new(Scripted::new(vec![
+            (503, vec![("retry-after", "1")], ""),
+            (200, vec![], r#"{"id": 1}"#),
+        ]));
+        let client = account(waited.clone());
+        assert!(
+            client
+                .execute(client.operation(&GET_WIDGET, &[&1]))
+                .await
+                .is_ok()
+        );
+        assert_eq!(waited.sent.lock().unwrap().len(), 2);
+
+        let refused = Arc::new(Scripted::new(vec![
+            (503, vec![("retry-after", "2")], ""),
+            (200, vec![], r#"{"id": 1}"#),
+        ]));
+        let client = account(refused.clone());
+        let error = client
+            .execute(client.operation(&GET_WIDGET, &[&1]))
+            .await
+            .unwrap_err();
+        assert_eq!(error.http_status(), Some(503), "{error:?}");
+        assert_eq!(error.retry_after(), Some(2));
+        assert_eq!(refused.sent.lock().unwrap().len(), 1);
     }
 
     /// How many of the transport's bodies are still alive as each resend is announced.
