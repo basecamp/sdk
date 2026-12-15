@@ -56,7 +56,7 @@
           },
           "headers": {
             "type": "object",
-            "description": "Response headers. PROPOSED (basecamp/basecamp-sdk#1145): a value may carry the token {{foreignOrigin}} anywhere inside it (say, inside a Link target), which the runner replaces with its SECOND mock origin: another origin than the API's, answered from the same mockResponses queue in the same order, whose requests foreignRequestCount counts. It lets a fixture name a cross-origin Link or redirect Location that a transport or an SDK whose origin check failed would really reach, without naming a port. The runners in this repository do not resolve it yet.",
+            "description": "Response headers. A value may carry the token {{foreignOrigin}} anywhere inside it (say, inside a Link target), which the runner replaces with its SECOND mock origin: another origin than the API's, answered from the same mockResponses queue in the same order, whose requests foreignRequestCount counts. It lets a fixture name a cross-origin Link or redirect Location that a transport or an SDK whose origin check failed would really reach, without naming a port. Defined by basecamp/basecamp-sdk#1145 and used by security.json's redirect cases. The runners in this repository do not resolve it yet.",
             "additionalProperties": {
               "type": "string"
             }
@@ -102,7 +102,7 @@
               "requestQueryAbsent",
               "foreignRequestCount"
             ],
-            "$comment": "requestQueryAbsent and foreignRequestCount are PROPOSED (basecamp/basecamp-sdk#1145, SPEC section 8 'The page Query Parameter' and 'Single-Page Reads'); the runners in this repository do not implement them yet and fail a case that uses one as an unknown assertion type. requestQueryAbsent: the query parameter named by path is absent from the request at index (default 0; negative counts from the end). foreignRequestCount: how many requests reached the runner's second mock origin (see the {{foreignOrigin}} header token), exactly (expected) or at most (max)."
+            "$comment": "requestQueryAbsent and foreignRequestCount come from basecamp/basecamp-sdk#1145 (SPEC section 8 'The page Query Parameter' and 'Single-Page Reads'); security.json's redirect cases use foreignRequestCount. The runners in this repository do not implement them yet and fail a case that uses one as an unknown assertion type. requestQueryAbsent: the query parameter named by path is absent from the request at index (default 0; negative counts from the end). foreignRequestCount: how many requests reached the runner's second mock origin (see the {{foreignOrigin}} header token), exactly (expected) or at most (max)."
           },
           "expected": {
             "description": "Expected value for the assertion"
@@ -144,6 +144,13 @@
         "baseUrl": {
           "type": "string",
           "description": "Override the base URL used to construct the SDK client"
+        },
+        "developmentHttpHosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Hosts the client is configured to let use plain HTTP, as the localhost carve-out does (exact match, case-insensitive, any port). A listed host is exempt from HTTPS only, never from the same-origin rule. Each runner passes them through its SDK's own option (the seed: Go WithDevelopmentHTTPHosts, TypeScript developmentHttpHosts, Ruby development_http_hosts, Rust ClientBuilder::development_http_hosts, Swift developmentHTTPHosts, Kotlin developmentHttpHosts). A case using a host that does not resolve relies on the runner routing every request to its mock regardless of host. The runners in this repository do not pass it yet."
         },
         "maxPages": {
           "type": "integer",

@@ -98,8 +98,11 @@ SPEC §10, "Date/Time Fields" and "Open Enums" (#1140); SPEC §5, "Internal Oper
 
 Three copies of the case schema, diverging:
 
-- **this repo** `conformance/schema.json`: the shared one, now with the proposed
-  `requestQueryAbsent`, `foreignRequestCount` and `{{foreignOrigin}}` from #1145.
+- **this repo** `conformance/schema.json`: the shared one, with `requestQueryAbsent`,
+  `foreignRequestCount` and `{{foreignOrigin}}` from #1145 and the `developmentHttpHosts`
+  override. Its objects are closed, and CI (`hack/check-conformance.py`) validates every case
+  against it. `security.json`'s redirect and development-host cases use those fields, which
+  the runners here do not implement yet.
 - **basecamp-sdk** `conformance/schema.json`: ahead of this repo on `main` (`mode`/`live` and
   `liveAssertions`, `networkError`, `errorRaised`, `headerAbsent`, `requestMethod`,
   `requestBody`, `requestBodyAbsent`, `index`, the `path`-required rule, `page` and
