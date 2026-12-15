@@ -12,11 +12,17 @@ data class {{.AppTitle}}Config(
     val maxRetries: Int,
     val maxPages: Int,
     val engine: HttpClientEngine? = null,
+    /**
+     * Longest Retry-After, in seconds, waited out before a retry. A longer one
+     * surfaces as the response's error at once, and the request is not resent.
+     */
+    val maxRetryAfter: Int = DEFAULT_MAX_RETRY_AFTER,
 ) {
     companion object {
         const val VERSION = "0.1.0"
         const val API_VERSION = "2026-01-01"
         const val DEFAULT_BASE_URL = "https://3.basecampapi.com"
+        const val DEFAULT_MAX_RETRY_AFTER = 60
     }
 
     class Builder {
@@ -25,6 +31,7 @@ data class {{.AppTitle}}Config(
         var maxRetries: Int = 3
         var maxPages: Int = 100
         var engine: HttpClientEngine? = null
+        var maxRetryAfter: Int = DEFAULT_MAX_RETRY_AFTER
         private var _accessToken: String = ""
 
         fun accessToken(token: String) {
@@ -38,6 +45,7 @@ data class {{.AppTitle}}Config(
             maxRetries = maxRetries,
             maxPages = maxPages,
             engine = engine,
+            maxRetryAfter = maxRetryAfter,
         )
     }
 }

@@ -26,13 +26,18 @@ public struct {{.SwiftPackage}}Config: Sendable {
     /// Request timeout interval in seconds.
     public let timeoutInterval: TimeInterval
 
+    /// Longest Retry-After, in seconds, waited out before a retry. A longer one
+    /// surfaces as the response's error at once, and the request is not resent.
+    public let maxRetryAfter: TimeInterval
+
     public init(
         baseURL: String = "https://3.basecampapi.com",
         userAgent: String = "{{.AppName}}-sdk-swift/\(version)",
         enableRetry: Bool = true,
         enableCache: Bool = true,
         maxPages: Int = 100,
-        timeoutInterval: TimeInterval = 30
+        timeoutInterval: TimeInterval = 30,
+        maxRetryAfter: TimeInterval = 60
     ) {
         self.baseURL = baseURL
         self.userAgent = userAgent
@@ -40,5 +45,6 @@ public struct {{.SwiftPackage}}Config: Sendable {
         self.enableCache = enableCache
         self.maxPages = maxPages
         self.timeoutInterval = timeoutInterval
+        self.maxRetryAfter = maxRetryAfter
     }
 }

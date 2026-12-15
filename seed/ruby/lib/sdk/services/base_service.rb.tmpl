@@ -9,20 +9,25 @@ module {{.RubyModule}}
 
       private
 
+      # The account prefix, encoded as one path segment.
+      def account_path(path)
+        "/#{Security.path_segment(@account_id)}#{path}"
+      end
+
       def get(path)
-        @client.request(:get, "/#{@account_id}#{path}")
+        @client.request(:get, account_path(path))
       end
 
       def post(path, body: nil)
-        @client.request(:post, "/#{@account_id}#{path}", body: body)
+        @client.request(:post, account_path(path), body: body)
       end
 
       def put(path, body: nil)
-        @client.request(:put, "/#{@account_id}#{path}", body: body)
+        @client.request(:put, account_path(path), body: body)
       end
 
       def delete(path)
-        @client.request(:delete, "/#{@account_id}#{path}")
+        @client.request(:delete, account_path(path))
       end
     end
   end

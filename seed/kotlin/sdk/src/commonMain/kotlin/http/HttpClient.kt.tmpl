@@ -13,13 +13,21 @@ internal class {{.AppTitle}}HttpClient(
 ) : AutoCloseable {
     private val client: HttpClient = HttpClient(config.engine ?: defaultEngine()) {
         expectSuccess = false
+        // A 3xx comes back as the response and is raised as Api with its status:
+        // a followed hop could carry the credential to another origin.
+        followRedirects = false
     }
 
+    /**
+     * Performs a request to a path on the base URL's origin. The URL is checked
+     * before the credential is attached; a non-2xx response, 3xx included, throws.
+     */
     suspend fun request(
         method: HttpMethod,
-        url: String,
+        path: String,
         body: String? = null,
     ): HttpResponse {
+        val url = Security.requestUrl(config.baseUrl, path)
         var lastException: {{.AppTitle}}Exception? = null
 
         for (attempt in 0..config.maxRetries) {
@@ -38,14 +46,19 @@ internal class {{.AppTitle}}HttpClient(
 
             if (response.status.isSuccess()) return response
 
+            val retryAfter = Security.parseRetryAfter(response.headers["Retry-After"])
             val exception = {{.AppTitle}}Exception.fromHttpStatus(
                 response.status.value,
                 requestId = response.headers["X-Request-Id"],
+                retryAfterSeconds = retryAfter,
             )
             lastException = exception
 
-            if (exception.retryable && attempt < config.maxRetries && method.isIdempotent()) {
-                val delayMs = (1L shl attempt) * 1000 + (0..100).random()
+            // A Retry-After over the ceiling is not slept: the error surfaces now,
+            // carrying the value, and the request is not resent.
+            val overCeiling = retryAfter != null && retryAfter > config.maxRetryAfter
+            if (exception.retryable && !overCeiling && attempt < config.maxRetries && method.isIdempotent()) {
+                val delayMs = retryAfter?.let { it * 1000L } ?: ((1L shl attempt) * 1000 + (0..100).random())
                 delay(delayMs)
                 continue
             }

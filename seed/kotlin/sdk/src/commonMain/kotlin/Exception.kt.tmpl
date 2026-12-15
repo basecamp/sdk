@@ -55,13 +55,20 @@ sealed class {{.AppTitle}}Exception(
             else -> 7
         }
 
-        fun fromHttpStatus(httpStatus: Int, message: String? = null, hint: String? = null, requestId: String? = null): {{.AppTitle}}Exception {
+        /** Maps a non-2xx status. A 3xx is never followed, so it lands here as [Api] with its status. */
+        fun fromHttpStatus(
+            httpStatus: Int,
+            message: String? = null,
+            hint: String? = null,
+            requestId: String? = null,
+            retryAfterSeconds: Int? = null,
+        ): {{.AppTitle}}Exception {
             val msg = message ?: "Request failed (HTTP $httpStatus)"
             return when (httpStatus) {
                 401 -> Auth(msg, hint, requestId)
                 403 -> Forbidden(msg, hint, requestId)
                 404 -> NotFound(msg, hint, requestId)
-                429 -> RateLimit(message = msg, hint = hint, requestId = requestId)
+                429 -> RateLimit(retryAfterSeconds = retryAfterSeconds, message = msg, hint = hint, requestId = requestId)
                 400, 422 -> Validation(msg, hint, httpStatus, requestId)
                 else -> Api(msg, httpStatus, hint, httpStatus in 500..599, requestId)
             }

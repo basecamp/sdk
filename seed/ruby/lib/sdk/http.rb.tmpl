@@ -3,15 +3,33 @@ require "faraday/retry"
 
 module {{.RubyModule}}
   # HTTP transport configuration using Faraday.
+  #
+  # Redirects: no follow middleware is installed and the default adapter
+  # (Net::HTTP) doesn't follow them, so a 3xx comes back as the response and
+  # Client#request raises it as api_error. Keep it that way: a followed hop
+  # could carry the credential to another origin.
   module Http
     def self.build_connection(config)
       Faraday.new do |f|
+        # Retries only the idempotent methods listed; POST and PATCH are sent once.
+        #
+        # Retry-After ceiling, as faraday-retry 2.x behaves: the larger of the
+        # parsed Retry-After and RateLimit-Reset values is compared with
+        # max_interval. Over it, the middleware neither sleeps nor resends, and
+        # hands back the response, which Client#request raises (rate_limit for a
+        # 429, carrying the value). At or under it, that value is slept when it
+        # is at least the backoff interval. max_interval also caps the
+        # exponential backoff itself. header_parser_block replaces the default
+        # parse (which reads "-5", "1.5" or "abc" as numbers) with 1*DIGIT or an
+        # HTTP-date; anything else is nil and the ordinary backoff applies.
         f.request :retry, {
           max: config.max_retries,
           interval: 1,
           backoff_factor: 2,
+          max_interval: config.max_retry_after,
           retry_statuses: [429, 503],
-          methods: %i[get head put delete options]
+          methods: %i[get head put delete options],
+          header_parser_block: ->(value) { Security.parse_retry_after(value) }
         }
         f.options.timeout = config.timeout
         f.adapter Faraday.default_adapter

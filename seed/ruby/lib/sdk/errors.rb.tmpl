@@ -27,14 +27,16 @@ module {{.RubyModule}}
 
     MAX_MESSAGE_LENGTH = 500
 
-    attr_reader :code, :hint, :http_status, :retryable, :request_id
+    # retry_after: the server's Retry-After in seconds, when it sent a usable one.
+    attr_reader :code, :hint, :http_status, :retryable, :request_id, :retry_after
 
-    def initialize(code:, message:, hint: nil, http_status: nil, retryable: false, request_id: nil)
+    def initialize(code:, message:, hint: nil, http_status: nil, retryable: false, request_id: nil, retry_after: nil)
       @code = code
       @hint = hint
       @http_status = http_status
       @retryable = retryable
       @request_id = request_id
+      @retry_after = retry_after
       super(hint ? "#{message}: #{hint}" : message)
     end
 
@@ -42,6 +44,8 @@ module {{.RubyModule}}
       EXIT_CODES.fetch(code, 7)
     end
 
+    # Maps a non-2xx response. A 3xx is never followed, so it lands here as
+    # api_error with its status.
     def self.from_response(response)
       body = JSON.parse(response.body) rescue {}
       msg = truncate(body["error"] || response.reason_phrase || "Unknown error")
@@ -53,7 +57,9 @@ module {{.RubyModule}}
       when 401 then new(code: CODES[:auth], message: msg, hint: hint, http_status: 401, request_id: request_id)
       when 403 then new(code: CODES[:forbidden], message: msg, hint: hint, http_status: 403, request_id: request_id)
       when 404 then new(code: CODES[:not_found], message: msg, hint: hint, http_status: 404, request_id: request_id)
-      when 429 then new(code: CODES[:rate_limit], message: msg, hint: hint, http_status: 429, retryable: true, request_id: request_id)
+      when 429
+        new(code: CODES[:rate_limit], message: msg, hint: hint, http_status: 429, retryable: true, request_id: request_id, \
+          retry_after: Security.parse_retry_after(response.headers["Retry-After"]))
       when 400, 422 then new(code: CODES[:validation], message: msg, hint: hint, http_status: status, request_id: request_id)
       else new(code: CODES[:api], message: msg, hint: hint, http_status: status, retryable: status >= 500, request_id: request_id)
       end

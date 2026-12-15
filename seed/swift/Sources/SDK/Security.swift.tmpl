@@ -1,0 +1,95 @@
+import Foundation
+
+/// Request-safety helpers: the URL chokepoint, path parameters and Retry-After.
+package enum Security {
+    /// Builds the request URL from the base URL and a path that starts with "/"
+    /// and not "//". The result must keep the base URL's origin; anything else
+    /// is a usage error, thrown before any credential is read.
+    package static func requestURL(baseURL: String, path: String) throws -> URL {
+        guard path.hasPrefix("/"), !path.hasPrefix("//") else {
+            throw {{.SwiftPackage}}Error.usage(message: "Request path must start with a single \"/\"", hint: nil)
+        }
+        let base = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
+        guard let url = URL(string: base + path),
+              let expected = origin(of: baseURL),
+              origin(of: url.absoluteString) == expected
+        else {
+            throw {{.SwiftPackage}}Error.usage(message: "Request URL is not on the base URL's origin", hint: nil)
+        }
+        return url
+    }
+
+    /// Scheme, host and port: scheme and host lowercased in ASCII only, a
+    /// missing port filled with the scheme's default. Foundation's parser has
+    /// already IDNA-mapped a non-ASCII host (U+212A becomes "k"), and that
+    /// mapped host is the one URLSession connects to, so it is what's compared.
+    package static func origin(of url: String) -> String? {
+        guard let components = URLComponents(string: url),
+              let scheme = components.scheme.map(asciiLowercased),
+              let host = components.host.map(asciiLowercased), !host.isEmpty
+        else { return nil }
+        let port = components.port ?? (scheme == "https" ? 443 : scheme == "http" ? 80 : nil)
+        guard let port else { return nil }
+        return "\(scheme)://\(host):\(port)"
+    }
+
+    /// Encodes one path parameter as exactly one segment: every UTF-8 byte
+    /// outside the unreserved set is percent-encoded, so "/", "?", "#" and "%"
+    /// can't add a segment, a query or a fragment. "", "." and ".." are refused,
+    /// since a client or proxy may fold them.
+    package static func pathSegment(_ value: String) throws -> String {
+        guard !value.isEmpty, value != ".", value != ".." else {
+            throw {{.SwiftPackage}}Error.usage(message: "Path parameter must not be empty, \".\" or \"..\"", hint: nil)
+        }
+        var encoded = ""
+        for byte in value.utf8 {
+            if isUnreserved(byte) {
+                encoded.append(Character(Unicode.Scalar(byte)))
+            } else {
+                encoded += String(format: "%%%02X", byte)
+            }
+        }
+        return encoded
+    }
+
+    /// A path parameter declared as an integer.
+    package static func integerParam(_ value: Int) -> String {
+        String(value)
+    }
+
+    /// A path parameter declared as an integer, given as a string of ASCII digits only.
+    package static func integerParam(_ value: String) throws -> String {
+        guard !value.isEmpty, value.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) else {
+            throw {{.SwiftPackage}}Error.usage(message: "Path parameter must be an integer", hint: nil)
+        }
+        return value
+    }
+
+    /// Parses a Retry-After value into whole seconds: 1*DIGIT (no sign, no
+    /// fraction; too large for Int saturates at Int.max), or an HTTP-date
+    /// rounded up to the next second and floored at zero. Anything else is nil,
+    /// and the ordinary backoff applies.
+    package static func parseRetryAfter(_ value: String?, now: Date = Date()) -> Int? {
+        guard let value, !value.isEmpty else { return nil }
+        if value.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) {
+            return Int(value) ?? Int.max
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "GMT")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        guard let date = formatter.date(from: value) else { return nil }
+        return max(0, Int(date.timeIntervalSince(now).rounded(.up)))
+    }
+
+    private static func isUnreserved(_ byte: UInt8) -> Bool {
+        switch byte {
+        case 0x41...0x5A, 0x61...0x7A, 0x30...0x39, 0x2D, 0x2E, 0x5F, 0x7E: true
+        default: false
+        }
+    }
+
+    private static func asciiLowercased(_ s: String) -> String {
+        String(decoding: s.utf8.map { (0x41...0x5A).contains($0) ? $0 + 0x20 : $0 }, as: UTF8.self)
+    }
+}

@@ -7,6 +7,9 @@ package final class HTTPClient: Sendable {
     private let config: {{.SwiftPackage}}Config
     private let hooks: any {{.SwiftPackage}}Hooks
 
+    /// Only these are resent on a transient status or a network failure.
+    private static let idempotentMethods: Set<String> = ["GET", "HEAD", "PUT", "DELETE", "OPTIONS"]
+
     package init(
         transport: any Transport,
         authStrategy: any AuthStrategy,
@@ -19,15 +22,16 @@ package final class HTTPClient: Sendable {
         self.hooks = hooks
     }
 
-    /// Performs an HTTP request with retry and hooks lifecycle.
+    /// Performs an HTTP request to a path on the base URL's origin, with retry
+    /// and hooks lifecycle. The URL is checked before the credential is read.
+    /// A non-2xx response, 3xx included, throws.
     package func performRequest(
         method: String,
-        url: String,
+        path: String,
         body: Data? = nil
     ) async throws -> (Data, HTTPURLResponse) {
-        guard let requestURL = URL(string: url) else {
-            throw {{.SwiftPackage}}Error.usage(message: "Invalid URL: \(url)", hint: nil)
-        }
+        let requestURL = try Security.requestURL(baseURL: config.baseURL, path: path)
+        let url = requestURL.absoluteString
 
         var request = URLRequest(url: requestURL)
         request.httpMethod = method
@@ -42,44 +46,75 @@ package final class HTTPClient: Sendable {
         }
         request.httpBody = body
 
-        let maxAttempts = config.enableRetry ? 3 : 1
+        let retryable = config.enableRetry && Self.idempotentMethods.contains(method.uppercased())
+        let maxAttempts = retryable ? 3 : 1
 
         for attempt in 1...maxAttempts {
             let info = RequestInfo(method: method, url: url, attempt: attempt)
             hooks.onRequestStart(info)
             let startTime = CFAbsoluteTimeGetCurrent()
 
+            let data: Data
+            let httpResponse: HTTPURLResponse
             do {
-                let (data, response) = try await transport.data(for: request)
-
-                guard let httpResponse = response as? HTTPURLResponse else {
+                let (responseData, response) = try await transport.data(for: request)
+                guard let response = response as? HTTPURLResponse else {
                     throw {{.SwiftPackage}}Error.network(message: "Invalid response type", cause: nil)
                 }
-
-                let durationMs = Int((CFAbsoluteTimeGetCurrent() - startTime) * 1000)
-                hooks.onRequestEnd(info, result: RequestResult(statusCode: httpResponse.statusCode, durationMs: durationMs))
-
-                let statusCode = httpResponse.statusCode
-                if [429, 503].contains(statusCode), attempt < maxAttempts {
-                    let delay = TimeInterval(1 << (attempt - 1)) + Double.random(in: 0...0.1)
-                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                    try await authStrategy.authenticate(&request)
-                    continue
-                }
-
-                return (data, httpResponse)
+                data = responseData
+                httpResponse = response
             } catch let error as {{.SwiftPackage}}Error {
                 throw error
             } catch {
+                if Task.isCancelled || error is CancellationError { throw error }
                 if attempt < maxAttempts {
-                    let delay = TimeInterval(1 << (attempt - 1)) + Double.random(in: 0...0.1)
-                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    try await Task.sleep(nanoseconds: Self.nanoseconds(Self.backoff(attempt)))
                     continue
                 }
                 throw {{.SwiftPackage}}Error.network(message: "Network error", cause: error)
             }
+
+            let durationMs = Int((CFAbsoluteTimeGetCurrent() - startTime) * 1000)
+            let statusCode = httpResponse.statusCode
+            hooks.onRequestEnd(info, result: RequestResult(statusCode: statusCode, durationMs: durationMs))
+
+            if (200..<300).contains(statusCode) {
+                return (data, httpResponse)
+            }
+
+            // A Retry-After over the ceiling is not slept: the error surfaces now,
+            // carrying the value, and the request is not resent.
+            let retryAfter = Security.parseRetryAfter(httpResponse.value(forHTTPHeaderField: "Retry-After"))
+            let overCeiling = retryAfter.map { TimeInterval($0) > config.maxRetryAfter } ?? false
+
+            if [429, 503].contains(statusCode), attempt < maxAttempts, !overCeiling {
+                let delay = retryAfter.map { TimeInterval($0) } ?? Self.backoff(attempt)
+                try await Task.sleep(nanoseconds: Self.nanoseconds(delay))
+                try await authStrategy.authenticate(&request)
+                continue
+            }
+
+            var headers: [String: String] = [:]
+            for (key, value) in httpResponse.allHeaderFields {
+                if let key = key as? String, let value = value as? String { headers[key] = value }
+            }
+            throw {{.SwiftPackage}}Error.fromHTTPResponse(
+                status: statusCode,
+                data: data,
+                headers: headers,
+                requestId: httpResponse.value(forHTTPHeaderField: "X-Request-Id"),
+                retryAfterSeconds: retryAfter
+            )
         }
 
         throw {{.SwiftPackage}}Error.network(message: "Request failed after \(maxAttempts) attempts", cause: nil)
+    }
+
+    private static func backoff(_ attempt: Int) -> TimeInterval {
+        TimeInterval(1 << (attempt - 1)) + Double.random(in: 0...0.1)
+    }
+
+    private static func nanoseconds(_ seconds: TimeInterval) -> UInt64 {
+        UInt64(seconds * 1_000_000_000)
     }
 }

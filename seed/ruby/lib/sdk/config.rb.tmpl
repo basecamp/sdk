@@ -1,7 +1,7 @@
 module {{.RubyModule}}
   # Client configuration with sensible defaults.
   class Config
-    attr_reader :base_url, :user_agent, :max_retries, :timeout, :max_pages
+    attr_reader :base_url, :user_agent, :max_retries, :timeout, :max_pages, :max_retry_after
 
     def initialize(
       base_url: "https://3.basecampapi.com",
@@ -9,6 +9,7 @@ module {{.RubyModule}}
       max_retries: 3,
       timeout: 30,
       max_pages: 100,
+      max_retry_after: 60,
       **_options
     )
       @base_url = base_url
@@ -16,6 +17,9 @@ module {{.RubyModule}}
       @max_retries = max_retries
       @timeout = timeout
       @max_pages = max_pages
+      # Longest Retry-After, in seconds, waited out before a retry. A longer one
+      # surfaces as the response's error at once, and the request is not resent.
+      @max_retry_after = max_retry_after
     end
   end
 end

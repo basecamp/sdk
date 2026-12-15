@@ -1,0 +1,39 @@
+import Foundation
+// CryptoKit ships with Apple platforms. Elsewhere, add swift-crypto
+// (https://github.com/apple/swift-crypto) as a dependency: its Crypto module
+// has the same HMAC API.
+#if canImport(CryptoKit)
+import CryptoKit
+#elseif canImport(Crypto)
+import Crypto
+#endif
+
+#if canImport(CryptoKit) || canImport(Crypto)
+/// Webhook signatures: HMAC-SHA256 of the raw payload under the secret, hex-encoded.
+public enum Webhooks {
+    /// Returns the hex signature for a payload. An empty secret is a usage error.
+    public static func computeSignature(payload: Data, secret: String) throws -> String {
+        guard !secret.isEmpty else {
+            throw {{.SwiftPackage}}Error.usage(message: "Webhook secret must not be empty", hint: nil)
+        }
+        let mac = HMAC<SHA256>.authenticationCode(for: payload, using: SymmetricKey(data: Data(secret.utf8)))
+        return mac.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Compares the signature with the payload's HMAC in constant time. False
+    /// when the secret or the signature is empty, whatever the payload.
+    public static func verifySignature(payload: Data, signature: String, secret: String) -> Bool {
+        guard !secret.isEmpty, !signature.isEmpty,
+              let expected = try? computeSignature(payload: payload, secret: secret)
+        else { return false }
+        let a = Array(expected.utf8)
+        let b = Array(signature.utf8)
+        guard a.count == b.count else { return false }
+        var difference: UInt8 = 0
+        for i in a.indices {
+            difference |= a[i] ^ b[i]
+        }
+        return difference == 0
+    }
+}
+#endif

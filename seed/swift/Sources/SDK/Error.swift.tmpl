@@ -82,7 +82,15 @@ public enum {{.SwiftPackage}}Error: Error, Sendable, LocalizedError {
 
     // MARK: - Factory
 
-    static func fromHTTPResponse(status: Int, data: Data?, headers: [String: String], requestId: String?) -> {{.SwiftPackage}}Error {
+    /// Maps a non-2xx response. A 3xx is never followed, so it lands here as
+    /// `.api` with its status.
+    static func fromHTTPResponse(
+        status: Int,
+        data: Data?,
+        headers: [String: String],
+        requestId: String?,
+        retryAfterSeconds: Int? = nil
+    ) -> {{.SwiftPackage}}Error {
         let body = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         let message = truncate((body?["error"] as? String) ?? HTTPURLResponse.localizedString(forStatusCode: status))
         let hint = truncate(body?["error_description"] as? String)
@@ -91,7 +99,7 @@ public enum {{.SwiftPackage}}Error: Error, Sendable, LocalizedError {
         case 401: return .auth(message: message, hint: hint, requestId: requestId)
         case 403: return .forbidden(message: message, hint: hint, requestId: requestId)
         case 404: return .notFound(message: message, hint: hint, requestId: requestId)
-        case 429: return .rateLimit(message: message, retryAfterSeconds: nil, hint: hint, requestId: requestId)
+        case 429: return .rateLimit(message: message, retryAfterSeconds: retryAfterSeconds, hint: hint, requestId: requestId)
         case 400, 422: return .validation(message: message, httpStatus: status, hint: hint, requestId: requestId)
         default: return .api(message: message, httpStatus: status, hint: hint, requestId: requestId)
         }

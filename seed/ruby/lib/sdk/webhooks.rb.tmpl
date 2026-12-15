@@ -1,0 +1,29 @@
+require "openssl"
+
+module {{.RubyModule}}
+  # Webhook signatures: HMAC-SHA256 of the raw payload under the secret, hex-encoded.
+  module Webhooks
+    # Returns the hex signature for a payload. An empty secret is a usage error.
+    def self.compute_signature(payload, secret)
+      if secret.nil? || secret.empty?
+        raise Error.new(code: Error::CODES[:usage], message: "Webhook secret must not be empty")
+      end
+
+      OpenSSL::HMAC.hexdigest("SHA256", secret, payload.to_s)
+    end
+
+    # Compares the signature with the payload's HMAC in constant time. False when
+    # the secret or the signature is empty, whatever the payload.
+    def self.verify_signature(payload, signature, secret)
+      if secret.nil? || secret.empty? || signature.nil? || signature.empty?
+        false
+      else
+        expected = compute_signature(payload, secret)
+        # fixed_length_secure_compare raises on unequal lengths; a length
+        # mismatch leaks only the length, which a hex SHA-256 digest fixes anyway.
+        expected.bytesize == signature.bytesize && \
+          OpenSSL.fixed_length_secure_compare(expected, signature)
+      end
+    end
+  end
+end

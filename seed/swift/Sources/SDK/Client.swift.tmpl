@@ -67,7 +67,8 @@ public final class {{.SwiftPackage}}Client: Sendable {
             enableRetry: config.enableRetry,
             enableCache: config.enableCache,
             maxPages: config.maxPages,
-            timeoutInterval: config.timeoutInterval
+            timeoutInterval: config.timeoutInterval,
+            maxRetryAfter: config.maxRetryAfter
         )
         self.hooks = effectiveHooks
         self.httpClient = HTTPClient(
@@ -78,9 +79,10 @@ public final class {{.SwiftPackage}}Client: Sendable {
         )
     }
 
-    /// Returns an `AccountClient` bound to the specified account.
-    public func forAccount(_ accountId: String) -> AccountClient {
-        precondition(!accountId.isEmpty, "Account ID must not be empty")
+    /// Returns an `AccountClient` bound to the specified account. The account ID
+    /// must be usable as one path segment (see `Security.pathSegment`).
+    public func forAccount(_ accountId: String) throws -> AccountClient {
+        _ = try Security.pathSegment(accountId)
         return AccountClient(client: self, accountId: accountId)
     }
 }

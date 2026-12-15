@@ -34,9 +34,12 @@ class {{.AppTitle}}Client(
         httpClient = {{.AppTitle}}HttpClient(config)
     }
 
-    /** Returns an AccountClient bound to the specified account. */
+    /**
+     * Returns an AccountClient bound to the specified account. The account ID
+     * must be usable as one path segment (see [Security.pathSegment]).
+     */
     fun forAccount(accountId: String): AccountClient {
-        require(accountId.isNotBlank()) { "Account ID must not be empty" }
+        Security.pathSegment(accountId)
         return AccountClient(this, accountId)
     }
 
