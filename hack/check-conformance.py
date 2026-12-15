@@ -57,9 +57,17 @@ def main() -> int:
             seen.add(name)
             for response in case.get("mockResponses") or []:
                 for header, value in ((response or {}).get("headers") or {}).items():
-                    for token in TOKEN.findall(value if isinstance(value, str) else ""):
+                    text = value if isinstance(value, str) else ""
+                    for token in TOKEN.findall(text):
                         if token not in KNOWN_TOKENS:
                             problems.append(f"{label}: header {header}: unknown token {token}")
+                    # A malformed token ({{foreignOrign}/x, {{foreignOrigin) matches nothing
+                    # above, so any brace pair left once the known tokens are gone is one.
+                    rest = text
+                    for token in KNOWN_TOKENS:
+                        rest = rest.replace(token, "")
+                    if "{{" in rest or "}}" in rest:
+                        problems.append(f"{label}: header {header}: malformed {{{{token}}}} in {text!r}")
 
     for problem in problems:
         print(f"::error::{problem}")
