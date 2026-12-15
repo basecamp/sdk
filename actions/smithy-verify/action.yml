@@ -6,6 +6,12 @@ inputs:
     description: Smithy CLI version to install
     required: false
     default: '1.49.0'
+  smithy-cli-sha256:
+    description: >-
+      SHA-256 of smithy-cli-linux-x86_64.zip for smithy-cli-version. Needed only for a
+      version install-smithy.sh pins no digest for; the install fails without one.
+    required: false
+    default: ''
 
 outputs:
   fresh:
@@ -25,17 +31,17 @@ runs:
       shell: bash
       env:
         SMITHY_CLI_VERSION: ${{ inputs.smithy-cli-version }}
-      run: |
-        mkdir -p "$RUNNER_TEMP/smithy"
-        curl -sL "https://github.com/smithy-lang/smithy/releases/download/${SMITHY_CLI_VERSION}/smithy-cli-linux-x86_64.tar.gz" | tar xz -C "$RUNNER_TEMP/smithy"
+        SMITHY_CLI_SHA256: ${{ inputs.smithy-cli-sha256 }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: SMITHY_DEST="$RUNNER_TEMP/smithy" "$ACTION_PATH/install-smithy.sh"
 
     - name: Validate Smithy spec
       shell: bash
-      run: cd spec && "$RUNNER_TEMP/smithy/smithy-cli/bin/smithy" validate
+      run: cd spec && "$RUNNER_TEMP/smithy/smithy-cli-linux-x86_64/bin/smithy" validate
 
     - name: Build OpenAPI from Smithy
       shell: bash
-      run: PATH="$RUNNER_TEMP/smithy/smithy-cli/bin:$PATH" make smithy-build
+      run: PATH="$RUNNER_TEMP/smithy/smithy-cli-linux-x86_64/bin:$PATH" make smithy-build
 
     - name: Check freshness
       id: check
