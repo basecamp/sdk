@@ -113,6 +113,10 @@ describe('Retry-After parsing', () => {
     expect(seconds).toBeLessThanOrEqual(90)
   })
 
+  it.each([301, 400, 401, 403, 404, 422, 500, 503])('carries Retry-After on a %i error', async status => {
+    expect((await errorFromResponse(reply(status, { 'Retry-After': '7' }))).retryAfter).toBe(7)
+  })
+
   it('reads a past HTTP-date as 0', async () => {
     expect(await retryAfterOf('Mon, 01 Jan 2001 00:00:00 GMT')).toBe(0)
   })

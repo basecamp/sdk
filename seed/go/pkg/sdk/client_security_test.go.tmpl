@@ -79,7 +79,7 @@ func TestEncodedSegmentReachesServerAsOneSegment(t *testing.T) {
 }
 
 func TestNewClientRefusesBaseURLWithUserinfoQueryOrFragment(t *testing.T) {
-	for _, base := range []string{"https://user@api.example.com", "https://api.example.com?a=b", "https://api.example.com/#", "https://api.example.com?"} {
+	for _, base := range []string{"https://user@api.example.com", "https://@api.example.com", "https://api.example.com#frag", "https://api.example.com?a=b", "https://api.example.com/#", "https://api.example.com?"} {
 		if _, err := NewClient(&Config{BaseURL: base}, &StaticTokenProvider{}); err == nil {
 			t.Errorf("NewClient(%q) succeeded, want usage error", base)
 		}
@@ -183,6 +183,33 @@ func TestRetryAfterOverCeilingReturnsAtOnce(t *testing.T) {
 	}
 	if sdkErr.RetryAfter != 86400*time.Second {
 		t.Errorf("RetryAfter = %v, want 24h", sdkErr.RetryAfter)
+	}
+	if n := hits.Load(); n != 1 {
+		t.Errorf("requests = %d, want 1", n)
+	}
+}
+
+// A far-future HTTP-date is past the ceiling too: its delay saturates rather
+// than overflowing to a negative one that would be retried at once.
+func TestRetryAfterFarFutureDateReturnsAtOnce(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Retry-After", "Tue, 31 Dec 2999 00:00:00 GMT")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL, &StaticTokenProvider{Token: "t"})
+	c.backoffBase = time.Millisecond
+
+	err := within(t, 5*time.Second, func() error {
+		_, err := c.doRequest(context.Background(), "GET", "/x", nil)
+		return err
+	})
+
+	sdkErr := asError(t, err)
+	if sdkErr.HTTPStatus != 503 || sdkErr.RetryAfter <= c.cfg.MaxRetryAfter {
+		t.Errorf("error = {status %d, RetryAfter %v}, want {503, past %v}", sdkErr.HTTPStatus, sdkErr.RetryAfter, c.cfg.MaxRetryAfter)
 	}
 	if n := hits.Load(); n != 1 {
 		t.Errorf("requests = %d, want 1", n)
@@ -374,6 +401,7 @@ func TestParseRetryAfter(t *testing.T) {
 		{"5s", 0, false},
 		{"٥", 0, false}, // ARABIC-INDIC DIGIT FIVE
 		{"99999999999999999999999999", time.Duration(int64(^uint64(0)>>1)/int64(time.Second)) * time.Second, true},
+		{"Tue, 31 Dec 2999 00:00:00 GMT", time.Duration(int64(^uint64(0)>>1)/int64(time.Second)) * time.Second, true},
 		{now.Add(-time.Minute).Format(http.TimeFormat), 0, false},
 		{"Fri, 31 Dec 1999 23:59:59 GMT", 0, false},
 		{"not a date", 0, false},

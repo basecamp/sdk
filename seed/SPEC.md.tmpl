@@ -77,6 +77,8 @@ converged, and each says where it departs.
   default, the host compared case-insensitively in ASCII only. A URL off that origin is a
   `usage` error raised before the credential is read, and nothing is sent. The credential is
   attached at that chokepoint and nowhere else.
+  A base URL carrying userinfo (even empty), a query or a fragment, or with no host, is
+  refused when the client is built, since any of them would swallow or redirect the path.
 - **No redirect is followed.** The SDK's HTTP client never follows a 3xx for an API request:
   the 3xx comes back as the answer, surfaced as `api_error` carrying its status and request
   id. So no hop can carry the credential, a replayed body or a downgraded scheme to another
@@ -86,8 +88,9 @@ converged, and each says where it departs.
 - **`Retry-After` has a ceiling.** A `Retry-After` of up to `maxRetryAfter` (60 seconds by
   default) is waited out before a retry the retry gate already allows. A longer one is not
   slept: the response surfaces at once as its error (`rate_limit` for a 429), carrying the
-  server's value for the caller to read, and the request is not resent. The value is parsed
-  as `1*DIGIT` (no sign, no fraction) or an HTTP-date rounded up to the next second; anything
+  server's value for the caller to read on whatever error it surfaces as, and the request is
+  not resent. The value is parsed
+  as `1*DIGIT` (no sign, no fraction) or an HTTP-date rounded up to the next second, saturating rather than overflowing; anything
   else is no value, and the ordinary backoff applies. Where a call carries a cancellation (Go's
   `context.Context`), every wait ends early when it is cancelled. Departure: basecamp-sdk SPEC §7 honours any parsed value; this follows the
   ceiling the fizzy-sdk clients apply, since a value no caller would wait out is better

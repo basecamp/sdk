@@ -113,21 +113,22 @@ export async function errorFromResponse(response: Response): Promise<{{.AppTitle
       message: `Redirect not followed (HTTP ${response.status})`,
       httpStatus: response.status,
       requestId,
+      retryAfter,
     })
   }
 
   switch (response.status) {
     case 401:
-      return new {{.AppTitle}}Error({ code: ErrorCode.Auth, message, hint: truncate(hint), httpStatus: 401, requestId })
+      return new {{.AppTitle}}Error({ code: ErrorCode.Auth, message, hint: truncate(hint), httpStatus: 401, requestId, retryAfter })
     case 403:
-      return new {{.AppTitle}}Error({ code: ErrorCode.Forbidden, message, hint: truncate(hint), httpStatus: 403, requestId })
+      return new {{.AppTitle}}Error({ code: ErrorCode.Forbidden, message, hint: truncate(hint), httpStatus: 403, requestId, retryAfter })
     case 404:
-      return new {{.AppTitle}}Error({ code: ErrorCode.NotFound, message, hint: truncate(hint), httpStatus: 404, requestId })
+      return new {{.AppTitle}}Error({ code: ErrorCode.NotFound, message, hint: truncate(hint), httpStatus: 404, requestId, retryAfter })
     case 429:
       return new {{.AppTitle}}Error({ code: ErrorCode.RateLimit, message, hint: truncate(hint), httpStatus: 429, retryable: true, requestId, retryAfter })
     case 400:
     case 422:
-      return new {{.AppTitle}}Error({ code: ErrorCode.Validation, message, hint: truncate(hint), httpStatus: response.status, requestId })
+      return new {{.AppTitle}}Error({ code: ErrorCode.Validation, message, hint: truncate(hint), httpStatus: response.status, requestId, retryAfter })
     default:
       return new {{.AppTitle}}Error({
         code: ErrorCode.API,

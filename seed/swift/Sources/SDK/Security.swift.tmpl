@@ -19,6 +19,29 @@ package enum Security {
         return url
     }
 
+    /// The base URL must be scheme://host[:port][/path], with no userinfo, query
+    /// or fragment: request paths are appended to it as text, so a query or
+    /// fragment would swallow them. HTTPS, or plain HTTP to localhost. The raw
+    /// string is checked for "@" in the authority, "?" and "#", since the
+    /// parser drops an empty userinfo, query or fragment.
+    package static func validateBaseURL(_ baseURL: String) throws {
+        let authority = baseURL.components(separatedBy: "://").dropFirst().first?
+            .split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+        guard let url = URL(string: baseURL),
+              let host = url.host, !host.isEmpty,
+              !authority.contains("@"), !baseURL.contains("?"), !baseURL.contains("#")
+        else {
+            throw {{.SwiftPackage}}Error.usage(
+                message: "Base URL must be scheme://host[:port][/path], without userinfo, query or fragment",
+                hint: nil
+            )
+        }
+        let isLocalhost = host == "localhost" || host == "127.0.0.1" || host == "::1"
+        guard url.scheme == "https" || isLocalhost else {
+            throw {{.SwiftPackage}}Error.usage(message: "Base URL must use HTTPS: \(baseURL)", hint: nil)
+        }
+    }
+
     /// Scheme, host and port: scheme and host lowercased in ASCII only, a
     /// missing port filled with the scheme's default. Foundation's parser has
     /// already IDNA-mapped a non-ASCII host (U+212A becomes "k"), and that

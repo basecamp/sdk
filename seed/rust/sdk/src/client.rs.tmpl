@@ -790,21 +790,28 @@ const ACCOUNT_SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPH
 fn parse_base_url(base_url: &str) -> Result<Url, Error> {
     // The input is never echoed: a mistyped URL may carry a credential the parser
     // refused before the userinfo check below could, and the error reaches logs.
-    let mut url = Url::parse(base_url.trim_end_matches('/'))
+    let url = Url::parse(base_url.trim_end_matches('/'))
         .map_err(|error| Error::usage(format!("base URL could not be parsed: {error}")))?;
     if url.cannot_be_a_base() || url.host_str().is_none() {
         return Err(Error::usage("base URL has no host"));
     }
     // Credentials travel in the Authorization header, never in the URL: a userinfo part
     // would be stored, printed by every Debug and sent to the transport on each request.
-    if !url.username().is_empty() || url.password().is_some() {
+    // The parser drops an empty one (`https://@host`), so the raw authority is checked too.
+    let authority = base_url
+        .split_once("://")
+        .map_or("", |(_, rest)| rest.split('/').next().unwrap_or(""));
+    if !url.username().is_empty() || url.password().is_some() || authority.contains('@') {
         return Err(Error::usage(
             "base URL must not carry a username or password",
         ));
     }
+    // A query or fragment on the base URL is refused rather than dropped, as every
+    // other client refuses it; an empty one (`?`, `#`) counts.
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(Error::usage("base URL must not carry a query or fragment"));
+    }
     require_secure_endpoint(&url).map_err(|_| Error::usage("base URL must use HTTPS"))?;
-    url.set_query(None);
-    url.set_fragment(None);
     Ok(url)
 }
 
@@ -1033,6 +1040,34 @@ mod tests {
                 .message(),
             "base URL must not carry a username or password"
         );
+        for with_userinfo in ["https://@api.example.com", "https://:@api.example.com"] {
+            assert_eq!(
+                Client::builder(Config::default().with_base_url(with_userinfo))
+                    .access_token("a")
+                    .build()
+                    .unwrap_err()
+                    .message(),
+                "base URL must not carry a username or password",
+                "{with_userinfo}"
+            );
+        }
+        for with_query_or_fragment in [
+            "https://api.example.com?a=b",
+            "https://api.example.com?",
+            "https://api.example.com#frag",
+            "https://api.example.com/#",
+            "https://api.example.com/base?a=b/",
+        ] {
+            assert_eq!(
+                Client::builder(Config::default().with_base_url(with_query_or_fragment))
+                    .access_token("a")
+                    .build()
+                    .unwrap_err()
+                    .message(),
+                "base URL must not carry a query or fragment",
+                "{with_query_or_fragment}"
+            );
+        }
         let unparseable =
             Config::default().with_base_url("https://user:secret@api.example.com:bad");
         let error = Client::builder(unparseable)

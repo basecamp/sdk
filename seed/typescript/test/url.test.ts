@@ -42,6 +42,23 @@ describe('request URL chokepoint', () => {
 })
 
 describe('base URL', () => {
+  for (const baseUrl of [
+    'https://user@api.example.com',
+    'https://user:pass@api.example.com',
+    'https://@api.example.com',
+    'https://:@api.example.com',
+    'https://api.example.com?a=b',
+    'https://api.example.com?',
+    'https://api.example.com#frag',
+    'https://api.example.com/#',
+  ]) {
+    it(`refuses ${JSON.stringify(baseUrl)}, which has userinfo, a query or a fragment`, () => {
+      expect(() => createClient({ baseUrl, accessToken: 't' })).toThrow(
+        expect.objectContaining({ code: ErrorCode.Usage }),
+      )
+    })
+  }
+
   it('allows http to the IPv6 loopback', () => {
     expect(() => createClient({ baseUrl: 'http://[::1]:3000', accessToken: 't' })).not.toThrow()
   })

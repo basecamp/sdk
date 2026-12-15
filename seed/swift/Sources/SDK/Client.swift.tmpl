@@ -49,17 +49,7 @@ public final class {{.SwiftPackage}}Client: Sendable {
         let effectiveHooks = hooks ?? Noop{{.SwiftPackage}}Hooks()
         let effectiveTransport = transport ?? URLSessionTransport()
 
-        // Validate HTTPS for non-localhost URLs
-        if let url = URL(string: config.baseURL) {
-            let host = url.host ?? ""
-            let isLocalhost = host == "localhost" || host == "127.0.0.1" || host == "::1"
-            if url.scheme != "https" && !isLocalhost {
-                throw {{.SwiftPackage}}Error.usage(
-                    message: "Base URL must use HTTPS: \(config.baseURL)",
-                    hint: nil
-                )
-            }
-        }
+        try Security.validateBaseURL(config.baseURL)
 
         self.config = {{.SwiftPackage}}Config(
             baseURL: config.baseURL,

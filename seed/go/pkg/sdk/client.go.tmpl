@@ -258,21 +258,24 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// maxRetryAfterSeconds is the most whole seconds a time.Duration holds;
+// parseRetryAfter saturates there rather than overflowing.
+const maxRetryAfterSeconds = int64(math.MaxInt64 / int64(time.Second))
+
 // parseRetryAfter parses a Retry-After value: either a count of seconds,
-// ASCII digits only, saturating rather than overflowing, or an HTTP-date,
-// rounded up to a whole second. It reports false for an absent or invalid
-// value, or a date that is not after now.
+// ASCII digits only, or an HTTP-date, rounded up to a whole second. Either
+// form saturates at maxRetryAfterSeconds rather than overflowing. It reports
+// false for an absent or invalid value, or a date that is not after now.
 func parseRetryAfter(value string, now time.Time) (time.Duration, bool) {
 	if value == "" {
 		return 0, false
 	}
 	if isASCIIDigits(value) {
-		const maxSeconds = int64(math.MaxInt64 / int64(time.Second))
 		var seconds int64
 		for i := 0; i < len(value); i++ {
 			seconds = seconds*10 + int64(value[i]-'0')
-			if seconds > maxSeconds {
-				seconds = maxSeconds
+			if seconds > maxRetryAfterSeconds {
+				seconds = maxRetryAfterSeconds
 				break
 			}
 		}
@@ -282,9 +285,14 @@ func parseRetryAfter(value string, now time.Time) (time.Duration, bool) {
 	if err != nil {
 		return 0, false
 	}
+	// Sub saturates at the largest Duration, which is not a whole second,
+	// so rounding up from there would overflow to a negative delay.
 	d := t.Sub(now)
 	if d <= 0 {
 		return 0, false
+	}
+	if limit := time.Duration(maxRetryAfterSeconds) * time.Second; d > limit {
+		return limit, true
 	}
 	if rem := d % time.Second; rem != 0 {
 		d += time.Second - rem

@@ -53,6 +53,15 @@ export function createClient(config: ClientConfig) {
   } catch {
     throw new {{.AppTitle}}Error({ code: ErrorCode.Usage, message: `Invalid base URL: ${baseUrl}` })
   }
+  // No userinfo, query or fragment: request paths are appended to the base
+  // URL as text, so a query or fragment would swallow them. The raw string is
+  // checked, since the parser drops an empty userinfo, query or fragment.
+  if (base.username !== '' || base.password !== '' || /^[^:/?#]*:\/\/[^/]*@/.test(baseUrl) || /[?#]/.test(baseUrl)) {
+    throw new {{.AppTitle}}Error({
+      code: ErrorCode.Usage,
+      message: 'Base URL must be scheme://host[:port][/path], without userinfo, query or fragment',
+    })
+  }
   // HTTPS, or plain HTTP to localhost
   if (!(base.protocol === 'https:' || (base.protocol === 'http:' && isLocalhost(base.hostname)))) {
     throw new {{.AppTitle}}Error({

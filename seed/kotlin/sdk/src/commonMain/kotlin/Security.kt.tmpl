@@ -24,6 +24,32 @@ object Security {
     }
 
     /**
+     * The base URL must be scheme://host[:port][/path], with no userinfo, query
+     * or fragment: request paths are appended to it as text, so a query or
+     * fragment would swallow them. HTTPS, or plain HTTP to localhost. The raw
+     * string is checked, since Ktor's parser defaults a missing host to
+     * localhost and drops an empty userinfo, query or fragment.
+     */
+    fun requireValidBaseUrl(baseUrl: String) {
+        val match = BASE_URL.matchEntire(baseUrl)
+        val authority = match?.groupValues?.get(2).orEmpty()
+        if (match == null || authority.contains('@') || baseUrl.contains('?') || baseUrl.contains('#')) {
+            throw {{.AppTitle}}Exception.Usage(
+                "Base URL must be scheme://host[:port][/path], without userinfo, query or fragment"
+            )
+        }
+        val url = try {
+            Url(baseUrl)
+        } catch (e: Exception) {
+            throw {{.AppTitle}}Exception.Usage("Base URL could not be parsed")
+        }
+        val isLocalhost = url.host in listOf("localhost", "127.0.0.1", "::1", "[::1]")
+        if (url.protocol.name != "https" && !isLocalhost) {
+            throw {{.AppTitle}}Exception.Usage("Base URL must use HTTPS: $baseUrl")
+        }
+    }
+
+    /**
      * Scheme, host and port: scheme and host lowercased in ASCII only, a missing
      * port filled with the scheme's default (Ktor's Url does the filling).
      */
@@ -89,6 +115,9 @@ object Security {
     }
 
     private const val HEX = "0123456789ABCDEF"
+
+    /** scheme "://" authority, then an optional path; the authority must be non-empty. */
+    private val BASE_URL = Regex("^([A-Za-z][A-Za-z0-9+.-]*)://([^/]+)(/.*)?$")
 
     private fun isUnreserved(b: Int): Boolean =
         b in 0x41..0x5A || b in 0x61..0x7A || b in 0x30..0x39 || b == 0x2D || b == 0x2E || b == 0x5F || b == 0x7E

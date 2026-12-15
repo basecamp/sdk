@@ -24,12 +24,7 @@ class {{.AppTitle}}Client(
         builder.configure()
         config = builder.build()
 
-        // Validate HTTPS for non-localhost URLs
-        val url = io.ktor.http.Url(config.baseUrl)
-        val isLocalhost = url.host in listOf("localhost", "127.0.0.1", "::1")
-        if (url.protocol.name != "https" && !isLocalhost) {
-            throw {{.AppTitle}}Exception.Usage("Base URL must use HTTPS: ${config.baseUrl}")
-        }
+        Security.requireValidBaseUrl(config.baseUrl)
 
         httpClient = {{.AppTitle}}HttpClient(config)
     }
