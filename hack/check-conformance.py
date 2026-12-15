@@ -30,6 +30,7 @@ def main() -> int:
     validator = Draft202012Validator(schema)
 
     problems = []
+    count = 0
     files = sorted((root / "conformance/tests").glob("*.json"))
     if not files:
         problems.append("no conformance/tests/*.json files found")
@@ -44,6 +45,7 @@ def main() -> int:
             problems.append(f"{rel}: top level must be an array of cases")
             continue
         seen = set()
+        count += len(cases)
         for i, case in enumerate(cases):
             label = f"{rel}[{i}]" + (f" {case.get('name')!r}" if isinstance(case, dict) else "")
             errors = sorted(validator.iter_errors(case), key=lambda e: list(e.absolute_path))
@@ -72,7 +74,6 @@ def main() -> int:
 
     for problem in problems:
         print(f"::error::{problem}")
-    count = sum(len(json.loads(p.read_text())) for p in files if p.read_text().lstrip().startswith("["))
     print(f"{len(files)} files, {count} cases, {len(problems)} problems")
     return 1 if problems else 0
 
