@@ -82,15 +82,21 @@ module {{.RubyModule}}
       value.to_s
     end
 
+    # The most seconds parse_retry_after answers; a longer value saturates
+    # here, so a caller can store it in a 32-bit integer or sleep on it.
+    MAX_RETRY_AFTER_SECONDS = 2**31 - 1
+
     # Parses a Retry-After value into whole seconds: 1*DIGIT (no sign, no
-    # fraction), or an HTTP-date rounded up to the next second and floored at
-    # zero. Anything else is nil, and the ordinary backoff applies.
+    # fraction), or an HTTP-date in any of its three forms (IMF-fixdate, RFC 850,
+    # asctime) rounded up to the next second and floored at zero; either
+    # saturates at MAX_RETRY_AFTER_SECONDS. Anything else is nil, and the
+    # ordinary backoff applies.
     def self.parse_retry_after(value, now: Time.now)
       case value
-      when /\A[0-9]+\z/ then value.to_i
+      when /\A[0-9]+\z/ then [value.to_i, MAX_RETRY_AFTER_SECONDS].min
       when String
         begin
-          [(Time.httpdate(value) - now).ceil, 0].max
+          (Time.httpdate(value) - now).ceil.clamp(0, MAX_RETRY_AFTER_SECONDS)
         rescue ArgumentError
           nil
         end

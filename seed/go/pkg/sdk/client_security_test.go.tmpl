@@ -78,8 +78,8 @@ func TestEncodedSegmentReachesServerAsOneSegment(t *testing.T) {
 	}
 }
 
-func TestNewClientRefusesBaseURLWithUserinfoQueryOrFragment(t *testing.T) {
-	for _, base := range []string{"https://user@api.example.com", "https://@api.example.com", "https://api.example.com#frag", "https://api.example.com?a=b", "https://api.example.com/#", "https://api.example.com?"} {
+func TestNewClientRefusesBaseURLWithUserinfoQueryFragmentOrNoHost(t *testing.T) {
+	for _, base := range []string{"https://user@api.example.com", "https://@api.example.com", "https://api.example.com#frag", "https://api.example.com?a=b", "https://api.example.com/#", "https://api.example.com?", "https://", "https://:443", "https://:443/v1", "http://:8080"} {
 		if _, err := NewClient(&Config{BaseURL: base}, &StaticTokenProvider{}); err == nil {
 			t.Errorf("NewClient(%q) succeeded, want usage error", base)
 		}
@@ -404,6 +404,9 @@ func TestParseRetryAfter(t *testing.T) {
 		{"Tue, 31 Dec 2999 00:00:00 GMT", time.Duration(int64(^uint64(0)>>1)/int64(time.Second)) * time.Second, true},
 		{now.Add(-time.Minute).Format(http.TimeFormat), 0, false},
 		{"Fri, 31 Dec 1999 23:59:59 GMT", 0, false},
+		// The obsolete RFC 850 and asctime forms are HTTP-dates too (RFC 9110 §5.6.7).
+		{"Friday, 02-Jan-26 03:04:07 GMT", 2 * time.Second, true},
+		{"Fri Jan  2 03:04:07 2026", 2 * time.Second, true},
 		{"not a date", 0, false},
 	}
 	for _, tt := range tests {

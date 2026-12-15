@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createClient, ErrorCode, errorFromResponse } from '../src/index.js'
+import { createClient, ErrorCode, errorFromResponse, parseRetryAfter } from '../src/index.js'
 import { rejectionOf, stubFetch } from './helpers.js'
 
 afterEach(() => {
@@ -119,5 +119,74 @@ describe('Retry-After parsing', () => {
 
   it('reads a past HTTP-date as 0', async () => {
     expect(await retryAfterOf('Mon, 01 Jan 2001 00:00:00 GMT')).toBe(0)
+  })
+
+  it('saturates a digit string too long for a number at a finite maximum', async () => {
+    const seconds = await retryAfterOf('9'.repeat(400))
+    expect(seconds).toBe(Number.MAX_SAFE_INTEGER)
+    expect(JSON.stringify({ seconds })).toBe(`{"seconds":${Number.MAX_SAFE_INTEGER}}`)
+    expect(parseRetryAfter('99999999999999999999')).toBe(Number.MAX_SAFE_INTEGER)
+  })
+
+  // RFC 9110 §5.6.7's example instant, Sun, 06 Nov 1994 08:49:37 GMT, 2.25 s on.
+  const NOW = Date.UTC(1994, 10, 6, 8, 49, 34, 750)
+
+  it.each([
+    ['Sun, 06 Nov 1994 08:49:37 GMT', 3],
+    ['Sunday, 06-Nov-94 08:49:37 GMT', 3],
+    ['Sun Nov  6 08:49:37 1994', 3],
+    ['Sun Nov 06 08:49:37 1994', 3],
+    ['Sun, 06 Nov 1994 08:49:35 GMT', 1],
+    ['Sun, 06 Nov 1994 08:49:34 GMT', 0],
+    ['Sun, 06 Nov 1994 08:49:59 GMT', 25],
+    // A leap second names the moment it ends.
+    ['Sun, 06 Nov 1994 08:49:60 GMT', 26],
+    ['Thu, 29 Feb 1996 00:00:00 GMT', 41_440_226],
+  ])('reads the HTTP-date %j as %j seconds', (value, expected) => {
+    expect(parseRetryAfter(value, NOW)).toBe(expected)
+  })
+
+  it.each([
+    'sun, 06 Nov 1994 08:49:37 GMT',
+    'Sun, 06 nov 1994 08:49:37 GMT',
+    'Sun, 06 Nov 1994 08:49:37 gmt',
+    'Sun, 06 Nov 1994 08:49:37 UTC',
+    'Sun, 06 Nov 1994 08:49:37 +0000',
+    'Sun, 06 Nov 1994 08:49:37 Z',
+    'Sun, 06 Nov 1994 08:49:37',
+    'Sun,  06 Nov 1994 08:49:37 GMT',
+    ' Sun, 06 Nov 1994 08:49:37 GMT',
+    'Sun, 06 Nov 1994 08:49:37 GMT ',
+    'Sun, 6 Nov 1994 08:49:37 GMT',
+    'Sun, 06 Nov 94 08:49:37 GMT',
+    '06 Nov 1994 08:49:37 GMT',
+    'Sun, 31 Feb 1994 08:49:37 GMT',
+    'Sun, 29 Feb 1995 08:49:37 GMT',
+    'Sun, 00 Nov 1994 08:49:37 GMT',
+    'Sun, 06 Nov 1994 24:00:00 GMT',
+    'Sun, 06 Nov 1994 08:60:00 GMT',
+    'Sun, 06 Nov 1994 08:49:61 GMT',
+    'Sun, 06 Nov 1994 8:49:37 GMT',
+    'Sunday, 06-Nov-1994 08:49:37 GMT',
+    'Sun, 06-Nov-94 08:49:37 GMT',
+    'Sunday, 6-Nov-94 08:49:37 GMT',
+    'Sun Nov 6 08:49:37 1994',
+    'Sun Nov  6 08:49:37 1994 GMT',
+    'Sun Nov  6 08:49:37 94',
+    '1994-11-06T08:49:37Z',
+    '1994-11-06',
+    'Sun Nov 06 1994 08:49:37 GMT+0000 (Coordinated Universal Time)',
+    'November 6, 1994',
+  ])('refuses %j, which is not an HTTP-date', value => {
+    expect(parseRetryAfter(value, NOW)).toBeUndefined()
+  })
+
+  it('reads an RFC 850 two-digit year as no more than 50 years ahead', () => {
+    const now = Date.UTC(2026, 0, 1)
+    // 2076 is 50 years on, so it stands; 2077 would be 51, so 77 is 1977.
+    expect(parseRetryAfter('Wednesday, 01-Jan-76 00:00:00 GMT', now)).toBe((Date.UTC(2076, 0, 1) - now) / 1000)
+    expect(parseRetryAfter('Saturday, 01-Jan-77 00:00:00 GMT', now)).toBe(0)
+    expect(parseRetryAfter('Saturday, 01-Jan-28 00:00:00 GMT', now)).toBe((Date.UTC(2028, 0, 1) - now) / 1000)
+    expect(parseRetryAfter('Tuesday, 01-Jan-69 00:00:00 GMT', now)).toBe((Date.UTC(2069, 0, 1) - now) / 1000)
   })
 })

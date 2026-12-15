@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computeWebhookSignature, verifyWebhookSignature } from '../src/index.js'
+import { computeWebhookSignature, verifyWebhookSignature } from '../src/webhooks.js'
 
 // printf %s '{"event":"card_published","id":42}' | openssl dgst -sha256 -hmac 'whsec_test_secret'
 const PAYLOAD = '{"event":"card_published","id":42}'

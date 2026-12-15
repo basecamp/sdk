@@ -89,20 +89,78 @@ package enum Security {
     }
 
     /// Parses a Retry-After value into whole seconds: 1*DIGIT (no sign, no
-    /// fraction; too large for Int saturates at Int.max), or an HTTP-date
-    /// rounded up to the next second and floored at zero. Anything else is nil,
-    /// and the ordinary backoff applies.
+    /// fraction; too large for Int saturates at Int.max), or an HTTP-date in
+    /// any of its three forms, rounded up to the next second and floored at
+    /// zero. Anything else is nil, and the ordinary backoff applies.
     package static func parseRetryAfter(_ value: String?, now: Date = Date()) -> Int? {
         guard let value, !value.isEmpty else { return nil }
         if value.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) {
             return Int(value) ?? Int.max
         }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "GMT")
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
-        guard let date = formatter.date(from: value) else { return nil }
-        return max(0, Int(date.timeIntervalSince(now).rounded(.up)))
+        guard let date = parseHTTPDate(value, now: now) else { return nil }
+        let seconds = date.timeIntervalSince(now).rounded(.up)
+        return seconds >= Double(Int.max) ? Int.max : max(0, Int(seconds))
+    }
+
+    private static let dayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    private static let longDayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    private static let monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    /// An HTTP-date (RFC 9110 §5.6.7) and nothing else, matched exactly:
+    /// IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`), RFC 850
+    /// (`Sunday, 06-Nov-94 08:49:37 GMT`) or asctime (`Sun Nov  6 08:49:37 1994`),
+    /// case-sensitive, single spaces, GMT only. A field out of range (Feb 30,
+    /// hour 24) is not a date; a leap second (`:60`) names the moment it ends.
+    /// An RFC 850 two-digit year falls in the century that puts it no more
+    /// than 50 years after `now`.
+    private static func parseHTTPDate(_ value: String, now: Date) -> Date? {
+        let parts = value.split(separator: " ", omittingEmptySubsequences: false)
+        var year: Int?, month: Int?, day: Int?, time: Substring?
+        if parts.count == 6, parts[0].hasSuffix(","), dayNames.contains(String(parts[0].dropLast())), parts[5] == "GMT" {
+            // IMF-fixdate
+            (day, month, year, time) = (digits(parts[1], count: 2), monthNames.firstIndex(of: String(parts[2])),
+                                        digits(parts[3], count: 4), parts[4])
+        } else if parts.count == 4, parts[0].hasSuffix(","), longDayNames.contains(String(parts[0].dropLast())), parts[3] == "GMT" {
+            // RFC 850
+            let date = parts[1].split(separator: "-", omittingEmptySubsequences: false)
+            if date.count == 3, let twoDigit = digits(date[2], count: 2) {
+                var calendar = Calendar(identifier: .gregorian)
+                calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+                let thisYear = calendar.component(.year, from: now)
+                var full = thisYear - thisYear % 100 + twoDigit
+                if full > thisYear + 50 { full -= 100 } else if full <= thisYear - 50 { full += 100 }
+                (day, month, year, time) = (digits(date[0], count: 2), monthNames.firstIndex(of: String(date[1])), full, parts[2])
+            }
+        } else if parts.count == 5 || (parts.count == 6 && parts[2].isEmpty), dayNames.contains(String(parts[0])) {
+            // asctime: the day is two digits, or a space and one digit
+            let padded = parts.count == 6
+            (month, day, time, year) = (monthNames.firstIndex(of: String(parts[1])),
+                                        digits(parts[padded ? 3 : 2], count: padded ? 1 : 2),
+                                        parts[parts.count - 2], digits(parts[parts.count - 1], count: 4))
+        }
+        guard let year, let month, let day, let time else { return nil }
+        let clock = time.split(separator: ":", omittingEmptySubsequences: false)
+        guard clock.count == 3,
+              let hour = digits(clock[0], count: 2), hour <= 23,
+              let minute = digits(clock[1], count: 2), minute <= 59,
+              let second = digits(clock[2], count: 2), second <= 60
+        else { return nil }
+        let leapYear = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+        let daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month]
+        guard day >= 1, day <= daysInMonth else { return nil }
+        // Days since 1970-01-01 in the proleptic Gregorian calendar.
+        let y = month < 2 ? year - 1 : year
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yearOfEra = y - era * 400
+        let dayOfYear = (153 * ((month + 10) % 12) + 2) / 5 + day - 1
+        let days = era * 146_097 + yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear - 719_468
+        return Date(timeIntervalSince1970: TimeInterval(days * 86_400 + hour * 3_600 + minute * 60 + second))
+    }
+
+    /// Exactly `count` ASCII digits, read as a number.
+    private static func digits(_ s: Substring, count: Int) -> Int? {
+        guard s.utf8.count == count, s.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) else { return nil }
+        return s.utf8.reduce(0) { $0 * 10 + Int($1 - 0x30) }
     }
 
     private static func isUnreserved(_ byte: UInt8) -> Bool {

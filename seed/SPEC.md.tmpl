@@ -90,7 +90,9 @@ converged, and each says where it departs.
   slept: the response surfaces at once as its error (`rate_limit` for a 429), carrying the
   server's value for the caller to read on whatever error it surfaces as, and the request is
   not resent. The value is parsed
-  as `1*DIGIT` (no sign, no fraction) or an HTTP-date rounded up to the next second, saturating rather than overflowing; anything
+  as `1*DIGIT` (no sign, no fraction) or an HTTP-date in any of its three forms (IMF-fixdate,
+  RFC 850, asctime; RFC 9110 §5.6.7) rounded up to the next second, saturating at a finite
+  maximum rather than overflowing; anything
   else is no value, and the ordinary backoff applies. Where a call carries a cancellation (Go's
   `context.Context`), every wait ends early when it is cancelled. Departure: basecamp-sdk SPEC §7 honours any parsed value; this follows the
   ceiling the fizzy-sdk clients apply, since a value no caller would wait out is better
@@ -107,7 +109,9 @@ converged, and each says where it departs.
 - **Webhook verification refuses an empty secret.** `verifyWebhookSignature(payload,
   signature, secret)` computes HMAC-SHA256 of the raw payload under the secret, hex-encoded,
   and compares it with the signature in constant time. It answers false when the secret or
-  the signature is empty, whatever the payload.
+  the signature is empty, whatever the payload. In TypeScript it is exported from the
+  package's `webhooks` subpath, not the root, so the root entrypoint loads without Node
+  built-ins.
 - **Sensitive headers are redacted.** `Authorization`, `Cookie`, `Set-Cookie`, `X-API-Key`
   and `X-CSRF-Token` are redacted wherever the SDK renders headers.
 

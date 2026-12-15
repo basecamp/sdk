@@ -333,7 +333,7 @@ func requireHTTPS(rawURL string) error {
 	if err != nil {
 		return ErrUsage(fmt.Sprintf("invalid base URL: %s", rawURL))
 	}
-	if u.User != nil || u.Host == "" || strings.ContainsAny(rawURL, "?#") {
+	if u.User != nil || u.Hostname() == "" || strings.ContainsAny(rawURL, "?#") {
 		return ErrUsage("base URL must be scheme://host[:port][/path], without userinfo, query or fragment")
 	}
 	host := u.Hostname()
