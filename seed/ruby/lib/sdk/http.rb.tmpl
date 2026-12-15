@@ -13,7 +13,7 @@ module {{.RubyModule}}
       Faraday.new do |f|
         # Retries only the idempotent methods listed; POST and PATCH are sent once.
         #
-        # Retry-After ceiling, as faraday-retry 2.x behaves: the larger of the
+        # Retry-After ceiling, as faraday-retry 2.2 and later behave: the larger of the
         # parsed Retry-After and RateLimit-Reset values is compared with
         # max_interval. Over it, the middleware neither sleeps nor resends, and
         # hands back the response, which Client#request raises (rate_limit for a
