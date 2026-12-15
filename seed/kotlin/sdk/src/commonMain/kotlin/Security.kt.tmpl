@@ -27,13 +27,15 @@ object Security {
      * The base URL must be scheme://host[:port][/path], with no userinfo, query
      * or fragment: request paths are appended to it as text, so a query or
      * fragment would swallow them. HTTPS, or plain HTTP to localhost. The raw
-     * string is checked, since Ktor's parser defaults a missing host to
-     * localhost and drops an empty userinfo, query or fragment.
+     * string is checked, since Ktor's parser defaults a missing or blank host
+     * to localhost and drops an empty userinfo, query or fragment.
      */
     fun requireValidBaseUrl(baseUrl: String) {
         val match = BASE_URL.matchEntire(baseUrl)
         val authority = match?.groupValues?.get(2).orEmpty()
-        if (match == null || authority.contains('@') || authority.startsWith(':') || baseUrl.contains('?') || baseUrl.contains('#')) {
+        if (match == null || authority.contains('@') || authority.startsWith(':') || authority.any { it.isWhitespace() || it.isISOControl() } ||
+            baseUrl.contains('?') || baseUrl.contains('#')
+        ) {
             throw {{.AppTitle}}Exception.Usage(
                 "Base URL must be scheme://host[:port][/path], with a host and without userinfo, query or fragment"
             )
@@ -44,6 +46,12 @@ object Security {
             throw {{.AppTitle}}Exception.Usage("Base URL could not be parsed")
         }
         val isLocalhost = url.host in listOf("localhost", "127.0.0.1", "::1", "[::1]")
+        // Whatever spelling Ktor reads as a missing host, it reads as localhost:
+        // a localhost URL must name it in the text.
+        val hostText = asciiLowercase(if (authority.startsWith('[')) authority.substringBefore(']') + "]" else authority.substringBefore(':'))
+        if (isLocalhost && hostText !in listOf("localhost", "127.0.0.1", "[::1]")) {
+            throw {{.AppTitle}}Exception.Usage("Base URL must name its host: $baseUrl")
+        }
         if (url.protocol.name != "https" && !isLocalhost) {
             throw {{.AppTitle}}Exception.Usage("Base URL must use HTTPS: $baseUrl")
         }

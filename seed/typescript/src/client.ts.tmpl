@@ -29,7 +29,8 @@ export interface ClientConfig {
   /**
    * Longest Retry-After, in milliseconds, the client waits out before a retry.
    * Defaults to 60000. A longer one surfaces at once as the error, with
-   * `retryAfter` set, and the request is not resent.
+   * `retryAfter` set, and the request is not resent. Values above 2147483647
+   * (about 24.8 days, the longest delay setTimeout keeps) count as 2147483647.
    */
   maxRetryAfter?: number
   /** Maximum pages for auto-pagination. Defaults to 100. */
@@ -38,13 +39,18 @@ export interface ClientConfig {
   hooks?: Hooks
 }
 
+/** The longest delay, in milliseconds, setTimeout waits out. */
+const MAX_TIMER_DELAY = 2 ** 31 - 1
+
 /** Creates a configured {{.AppTitle}} API client. */
 export function createClient(config: ClientConfig) {
   const baseUrl = config.baseUrl ?? 'https://3.basecampapi.com'
   const userAgent = config.userAgent ?? `{{.AppName}}-sdk-ts/${VERSION}`
   const maxRetries = config.maxRetries ?? 3
   const timeout = config.timeout ?? 30000
-  const maxRetryAfter = config.maxRetryAfter ?? 60000
+  // setTimeout fires any delay over 2^31-1 ms after 1 ms, so a ceiling above it
+  // would turn a long Retry-After into a tight retry loop.
+  const maxRetryAfter = Math.min(config.maxRetryAfter ?? 60000, MAX_TIMER_DELAY)
   const hooks = config.hooks ?? noopHooks()
 
   let base: URL

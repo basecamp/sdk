@@ -1,0 +1,65 @@
+package {{.KotlinPackage}}
+
+import kotlin.test.Test
+import kotlin.test.assertFailsWith
+
+/** The base URL check (SPEC §9): a URL Ktor would read as another host is refused. */
+class SecurityTest {
+
+    @Test
+    fun refusesABaseUrlWithNoHost() {
+        listOf(
+            "https://",
+            "https://:443",
+            "https://:443/v1",
+            "http://:8080",
+            "http:///x",
+            "https:///x",
+        ).forEach { refused(it) }
+    }
+
+    // Ktor reads a blank host as localhost, so these would send the token there.
+    @Test
+    fun refusesABaseUrlWhoseHostIsBlank() {
+        listOf(
+            "https:// ",
+            "https://\t",
+            "http:// ",
+            "http://\t",
+            "https:// :443",
+            "https:// /v1",
+        ).forEach { refused(it) }
+    }
+
+    @Test
+    fun refusesUserinfoQueryAndFragment() {
+        listOf(
+            "https://user@api.example.com",
+            "https://@api.example.com",
+            "https://api.example.com?",
+            "https://api.example.com/#",
+        ).forEach { refused(it) }
+    }
+
+    @Test
+    fun refusesPlainHttpOffLocalhost() {
+        refused("http://api.example.com")
+    }
+
+    @Test
+    fun acceptsAnHttpsHostOrPlainHttpToLocalhost() {
+        listOf(
+            "https://api.example.com",
+            "https://API.Example.com:8443/v1/",
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://[::1]:3000/v1",
+        ).forEach { Security.requireValidBaseUrl(it) }
+    }
+
+    private fun refused(baseUrl: String) {
+        assertFailsWith<{{.AppTitle}}Exception.Usage>("expected $baseUrl to be refused") {
+            Security.requireValidBaseUrl(baseUrl)
+        }
+    }
+}

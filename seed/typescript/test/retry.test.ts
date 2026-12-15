@@ -77,6 +77,18 @@ describe('Retry-After ceiling', () => {
     expect(calls).toHaveLength(1)
   })
 
+  it('returns a value past the longest timer delay at once, whatever the configured ceiling', async () => {
+    // setTimeout would fire a 30-day delay after 1 ms and resend at once.
+    const calls = stubFetch(() => reply(503, { 'Retry-After': '2592000' }))
+    const client = createClient({ baseUrl: BASE, accessToken: 't', maxRetryAfter: Infinity })
+
+    const err = await within(rejectionOf(client.request('GET', '/x')), 1500)
+
+    expect(err).not.toBe('timed out')
+    expect(err?.retryAfter).toBe(2592000)
+    expect(calls).toHaveLength(1)
+  })
+
   it('waits out a value within the configured ceiling, then retries', async () => {
     const calls = stubFetch((_, i) => (i === 0 ? reply(503, { 'Retry-After': '1' }) : reply(200)))
     const client = createClient({ baseUrl: BASE, accessToken: 't', maxRetryAfter: 2000 })
