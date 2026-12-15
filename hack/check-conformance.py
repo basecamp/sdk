@@ -46,10 +46,13 @@ def main() -> int:
         seen = set()
         for i, case in enumerate(cases):
             label = f"{rel}[{i}]" + (f" {case.get('name')!r}" if isinstance(case, dict) else "")
-            for error in sorted(validator.iter_errors(case), key=lambda e: list(e.absolute_path)):
+            errors = sorted(validator.iter_errors(case), key=lambda e: list(e.absolute_path))
+            for error in errors:
                 where = "/".join(str(p) for p in error.absolute_path) or "(case)"
                 problems.append(f"{label}: {where}: {error.message}")
-            if not isinstance(case, dict):
+            # The checks below read fields by their schema types, so they run only on a
+            # case the schema accepts.
+            if errors:
                 continue
             name = case.get("name")
             if name in seen:
@@ -62,10 +65,8 @@ def main() -> int:
                         if token not in KNOWN_TOKENS:
                             problems.append(f"{label}: header {header}: unknown token {token}")
                     # A malformed token ({{foreignOrign}/x, {{foreignOrigin) matches nothing
-                    # above, so any brace pair left once the known tokens are gone is one.
-                    rest = text
-                    for token in KNOWN_TOKENS:
-                        rest = rest.replace(token, "")
+                    # above, so any brace left once the well-formed tokens are gone is one.
+                    rest = TOKEN.sub("", text)
                     if "{{" in rest or "}}" in rest:
                         problems.append(f"{label}: header {header}: malformed {{{{token}}}} in {text!r}")
 
