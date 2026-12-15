@@ -1,0 +1,40 @@
+package {{.KotlinPackage}}
+
+/** Webhook signatures: HMAC-SHA256 of the raw payload under the secret, hex-encoded. */
+object Webhooks {
+    /** Returns the hex signature for a payload. An empty secret is a usage error. */
+    fun computeSignature(payload: ByteArray, secret: String): String {
+        if (secret.isEmpty()) throw {{.AppTitle}}Exception.Usage("Webhook secret must not be empty")
+        return hmacSha256(secret.encodeToByteArray(), payload)
+            .joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+    }
+
+    fun computeSignature(payload: String, secret: String): String =
+        computeSignature(payload.encodeToByteArray(), secret)
+
+    /**
+     * Compares the signature with the payload's HMAC in constant time. False
+     * when the secret or the signature is empty, whatever the payload.
+     */
+    fun verifySignature(payload: ByteArray, signature: String, secret: String): Boolean {
+        if (secret.isEmpty() || signature.isEmpty()) return false
+        val expected = computeSignature(payload, secret).encodeToByteArray()
+        val actual = signature.encodeToByteArray()
+        if (expected.size != actual.size) return false
+        var difference = 0
+        for (i in expected.indices) {
+            difference = difference or (expected[i].toInt() xor actual[i].toInt())
+        }
+        return difference == 0
+    }
+
+    fun verifySignature(payload: String, signature: String, secret: String): Boolean =
+        verifySignature(payload.encodeToByteArray(), signature, secret)
+}
+
+/**
+ * HMAC-SHA256. The Kotlin standard library has no HMAC, so each target
+ * supplies one: jvmMain uses javax.crypto.Mac. A new target (iOS, JS, native)
+ * needs its own actual.
+ */
+internal expect fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray

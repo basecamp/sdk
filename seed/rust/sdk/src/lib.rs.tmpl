@@ -46,6 +46,7 @@ pub mod services;
 pub mod types;
 pub mod url;
 pub mod version;
+pub mod webhooks;
 
 pub use auth::{AuthStrategy, BearerAuth, StaticTokenProvider, TokenProvider};
 pub use client::{AccountClient, Client, ClientBuilder, Response};
@@ -58,6 +59,7 @@ pub use operation::Operation;
 pub use pagination::{ListMeta, ListResult, Page, PageItems, WalkPage};
 pub use types::{Date, DateTime, FlexibleTime, SensitiveString};
 pub use version::{API_VERSION, VERSION};
+pub use webhooks::{compute_webhook_signature, verify_webhook_signature};
 
 pub use jiff;
 #[cfg(feature = "reqwest")]

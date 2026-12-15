@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // Resilience errors for circuit breaker, bulkhead, and rate limiting.
@@ -49,6 +50,8 @@ type Error struct {
 	HTTPStatus int
 	Retryable  bool
 	RequestID  string
+	// RetryAfter is the response's Retry-After, when it carried a valid one.
+	RetryAfter time.Duration
 	Cause      error
 }
 

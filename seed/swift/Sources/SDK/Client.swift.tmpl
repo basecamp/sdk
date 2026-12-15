@@ -49,17 +49,7 @@ public final class {{.SwiftPackage}}Client: Sendable {
         let effectiveHooks = hooks ?? Noop{{.SwiftPackage}}Hooks()
         let effectiveTransport = transport ?? URLSessionTransport()
 
-        // Validate HTTPS for non-localhost URLs
-        if let url = URL(string: config.baseURL) {
-            let host = url.host ?? ""
-            let isLocalhost = host == "localhost" || host == "127.0.0.1" || host == "::1"
-            if url.scheme != "https" && !isLocalhost {
-                throw {{.SwiftPackage}}Error.usage(
-                    message: "Base URL must use HTTPS: \(config.baseURL)",
-                    hint: nil
-                )
-            }
-        }
+        try Security.validateBaseURL(config.baseURL)
 
         self.config = {{.SwiftPackage}}Config(
             baseURL: config.baseURL,
@@ -67,7 +57,8 @@ public final class {{.SwiftPackage}}Client: Sendable {
             enableRetry: config.enableRetry,
             enableCache: config.enableCache,
             maxPages: config.maxPages,
-            timeoutInterval: config.timeoutInterval
+            timeoutInterval: config.timeoutInterval,
+            maxRetryAfter: config.maxRetryAfter
         )
         self.hooks = effectiveHooks
         self.httpClient = HTTPClient(
@@ -78,9 +69,10 @@ public final class {{.SwiftPackage}}Client: Sendable {
         )
     }
 
-    /// Returns an `AccountClient` bound to the specified account.
-    public func forAccount(_ accountId: String) -> AccountClient {
-        precondition(!accountId.isEmpty, "Account ID must not be empty")
+    /// Returns an `AccountClient` bound to the specified account. The account ID
+    /// must be usable as one path segment (see `Security.pathSegment`).
+    public func forAccount(_ accountId: String) throws -> AccountClient {
+        _ = try Security.pathSegment(accountId)
         return AccountClient(client: self, accountId: accountId)
     }
 }

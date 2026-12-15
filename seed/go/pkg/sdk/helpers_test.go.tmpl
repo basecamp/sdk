@@ -1,0 +1,60 @@
+package sdk
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// countingProvider counts how often the token is read.
+type countingProvider struct{ calls atomic.Int32 }
+
+func (p *countingProvider) AccessToken(context.Context) (string, error) {
+	p.calls.Add(1)
+	return "test-token", nil
+}
+
+// countingTransport counts requests and answers each with a network error.
+type countingTransport struct{ calls atomic.Int32 }
+
+func (t *countingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	t.calls.Add(1)
+	return nil, errors.New("countingTransport: no network")
+}
+
+// newTestClient builds a client for baseURL with a millisecond backoff base.
+func newTestClient(t *testing.T, baseURL string, tp TokenProvider, opts ...Option) *Client {
+	t.Helper()
+	c, err := NewClient(&Config{BaseURL: baseURL}, tp, opts...)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	c.backoffBase = time.Millisecond
+	return c
+}
+
+// within runs fn and fails the test if it has not returned after d.
+func within(t *testing.T, d time.Duration, fn func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- fn() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(d):
+		t.Fatalf("call did not return within %v", d)
+		return nil
+	}
+}
+
+func asError(t *testing.T, err error) *Error {
+	t.Helper()
+	var sdkErr *Error
+	if !errors.As(err, &sdkErr) {
+		t.Fatalf("error = %v (%T), want *Error", err, err)
+	}
+	return sdkErr
+}

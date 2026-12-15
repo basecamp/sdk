@@ -65,6 +65,56 @@ saved from another project's list, another operation or another account is never
 if it answered this call. The walk and
 its sibling share the first request and the next-link resolution.
 
+## §9. Security Baseline
+
+**Implemented in every language the seed ships.** Canonical: basecamp-sdk SPEC §9 for HTTPS
+and same-origin pagination; the rules below go further where the product SDKs have since
+converged, and each says where it departs.
+
+- **One origin for the credential.** Every request URL is built at one chokepoint from the
+  configured base URL and a path that must start with `/` (and not `//`). The built URL must
+  have the base URL's origin: scheme, host and port, a missing port counting as the scheme's
+  default, the host compared case-insensitively in ASCII only. A URL off that origin is a
+  `usage` error raised before the credential is read, and nothing is sent. The credential is
+  attached at that chokepoint and nowhere else.
+  A base URL carrying userinfo (even empty), a query or a fragment, or with no host, is
+  refused when the client is built, since any of them would swallow or redirect the path.
+- **No redirect is followed.** The SDK's HTTP client never follows a 3xx for an API request:
+  the 3xx comes back as the answer, surfaced as `api_error` carrying its status and request
+  id. So no hop can carry the credential, a replayed body or a downgraded scheme to another
+  origin, and a redirected write is never resent. An SDK that later chooses to follow
+  same-origin reads must refuse any hop off the origin before sending it, and once a chain
+  has left the origin, no later hop carries the credential.
+- **`Retry-After` has a ceiling.** A `Retry-After` of up to `maxRetryAfter` (60 seconds by
+  default) is waited out before a retry the retry gate already allows. A longer one is not
+  slept: the response surfaces at once as its error (`rate_limit` for a 429), carrying the
+  server's value for the caller to read on whatever error it surfaces as, and the request is
+  not resent. The value is parsed
+  as `1*DIGIT` (no sign, no fraction) or an HTTP-date in any of its three forms (IMF-fixdate,
+  RFC 850, asctime; RFC 9110 §5.6.7) rounded up to the next second, saturating at a finite
+  maximum rather than overflowing; anything
+  else is no value, and the ordinary backoff applies. Where a call carries a cancellation (Go's
+  `context.Context`), every wait ends early when it is cancelled. Departure: basecamp-sdk SPEC §7 honours any parsed value; this follows the
+  ceiling the fizzy-sdk clients apply, since a value no caller would wait out is better
+  handed back than slept.
+- **Only idempotent requests are retried.** `GET`, `HEAD`, `PUT`, `DELETE` and `OPTIONS` are
+  retried on a transient status or a network failure; `POST` and `PATCH` are sent once unless
+  the operation's model marks it idempotent.
+- **One path parameter is one segment.** Every path parameter is percent-encoded as a single
+  segment (`/`, `?`, `#`, `%` and every byte outside the unreserved set encoded), so no value
+  can add a segment, a query or a fragment. A value that is empty, `.` or `..` is a `usage`
+  error before anything is sent, since a client or proxy may fold it. A parameter the model
+  declares as an integer accepts only an integer, or a string of ASCII digits, and anything
+  else is a `usage` error before anything is sent.
+- **Webhook verification refuses an empty secret.** `verifyWebhookSignature(payload,
+  signature, secret)` computes HMAC-SHA256 of the raw payload under the secret, hex-encoded,
+  and compares it with the signature in constant time. It answers false when the secret or
+  the signature is empty, whatever the payload. In TypeScript it is exported from the
+  package's `webhooks` subpath, not the root, so the root entrypoint loads without Node
+  built-ins.
+- **Sensitive headers are redacted.** `Authorization`, `Cookie`, `Set-Cookie`, `X-API-Key`
+  and `X-CSRF-Token` are redacted wherever the SDK renders headers.
+
 ## §10. Type Fidelity
 
 ### Date/Time Fields

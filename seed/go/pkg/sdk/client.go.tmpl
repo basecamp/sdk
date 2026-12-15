@@ -1,21 +1,25 @@
 package sdk
 
 import (
-	"context"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 )
 
 // DefaultUserAgent is the default User-Agent header value.
 const DefaultUserAgent = "{{.AppName}}-sdk-go/" + Version + " (api:" + APIVersion + ")"
+
+// DefaultMaxRetryAfter is the longest Retry-After the client waits out
+// before a retry.
+const DefaultMaxRetryAfter = 60 * time.Second
 
 // Config holds client configuration.
 type Config struct {
@@ -24,6 +28,9 @@ type Config struct {
 	MaxRetries int
 	Timeout    time.Duration
 	MaxPages   int
+	// MaxRetryAfter is the longest Retry-After waited out before a retry.
+	// A response asking for longer is returned at once as its error.
+	MaxRetryAfter time.Duration
 }
 
 // Client is an HTTP client for the {{.AppTitle}} API.
@@ -32,6 +39,7 @@ type Client struct {
 	authStrategy AuthStrategy
 	cfg          *Config
 	hooks        Hooks
+	backoffBase  time.Duration
 }
 
 // Option configures the Client.
@@ -45,6 +53,11 @@ func WithMaxRetries(n int) Option {
 // WithTimeout sets the HTTP request timeout.
 func WithTimeout(d time.Duration) Option {
 	return func(c *Client) { c.cfg.Timeout = d }
+}
+
+// WithMaxRetryAfter sets the longest Retry-After waited out before a retry.
+func WithMaxRetryAfter(d time.Duration) Option {
+	return func(c *Client) { c.cfg.MaxRetryAfter = d }
 }
 
 // WithHooks sets observability hooks.
@@ -72,6 +85,9 @@ func NewClient(cfg *Config, tokenProvider TokenProvider, opts ...Option) (*Clien
 	if cfg.MaxPages == 0 {
 		cfg.MaxPages = 100
 	}
+	if cfg.MaxRetryAfter == 0 {
+		cfg.MaxRetryAfter = DefaultMaxRetryAfter
+	}
 
 	// Validate HTTPS for non-localhost URLs
 	if err := requireHTTPS(cfg.BaseURL); err != nil {
@@ -79,10 +95,17 @@ func NewClient(cfg *Config, tokenProvider TokenProvider, opts ...Option) (*Clien
 	}
 
 	c := &Client{
-		httpClient:   &http.Client{Timeout: cfg.Timeout},
+		httpClient: &http.Client{
+			Timeout: cfg.Timeout,
+			// A 3xx is returned as the response, never followed.
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 		authStrategy: &BearerAuth{TokenProvider: tokenProvider},
 		cfg:          cfg,
 		hooks:        NoopHooks{},
+		backoffBase:  time.Second,
 	}
 
 	for _, opt := range opts {
@@ -92,24 +115,52 @@ func NewClient(cfg *Config, tokenProvider TokenProvider, opts ...Option) (*Clien
 	return c, nil
 }
 
-// ForAccount returns an AccountClient bound to a specific account.
-func (c *Client) ForAccount(accountID string) *AccountClient {
-	if accountID == "" {
-		panic("{{.AppName}}: account ID must not be empty")
+// ForAccount returns an AccountClient bound to a specific account. The
+// account ID is encoded as one path segment; a value PathSegment refuses
+// is a usage error.
+func (c *Client) ForAccount(accountID string) (*AccountClient, error) {
+	segment, err := PathSegment(accountID)
+	if err != nil {
+		return nil, err
 	}
-	return &AccountClient{parent: c, accountID: accountID}
+	return &AccountClient{parent: c, accountSegment: segment}, nil
 }
 
 // AccountClient is bound to a specific account.
 type AccountClient struct {
-	parent    *Client
-	accountID string
+	parent         *Client
+	accountSegment string
+}
+
+// path returns p under the account's path prefix.
+func (a *AccountClient) path(p string) string {
+	return "/" + a.accountSegment + p
+}
+
+// newRequest is the one place a request URL is built and authenticated.
+// The path must start with "/" and not "//", and the URL built from it must
+// have the base URL's origin. Otherwise it returns a usage error before the
+// token provider is called.
+func (c *Client) newRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return nil, ErrUsage(fmt.Sprintf("request path must start with a single \"/\": %q", path))
+	}
+	fullURL := strings.TrimRight(c.cfg.BaseURL, "/") + path
+	if !IsSameOrigin(c.cfg.BaseURL, fullURL) {
+		return nil, ErrUsage(fmt.Sprintf("request URL is off the base URL's origin: %q", path))
+	}
+	req, err := http.NewRequestWithContext(ctx, method, fullURL, body)
+	if err != nil {
+		return nil, &Error{Code: CodeUsage, Message: fmt.Sprintf("invalid request: %v", err)}
+	}
+	if err := c.authStrategy.Authenticate(ctx, req); err != nil {
+		return nil, err
+	}
+	return req, nil
 }
 
 // doRequest performs an authenticated HTTP request with retry logic.
 func (c *Client) doRequest(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
-	fullURL := strings.TrimRight(c.cfg.BaseURL, "/") + path
-
 	// Buffer the body so it can be replayed on retries.
 	var bodyBytes []byte
 	if body != nil {
@@ -126,12 +177,8 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body io.Rea
 		if bodyBytes != nil {
 			reqBody = bytes.NewReader(bodyBytes)
 		}
-		req, err := http.NewRequestWithContext(ctx, method, fullURL, reqBody)
+		req, err := c.newRequest(ctx, method, path, reqBody)
 		if err != nil {
-			return nil, &Error{Code: CodeUsage, Message: fmt.Sprintf("invalid request: %v", err)}
-		}
-
-		if err := c.authStrategy.Authenticate(ctx, req); err != nil {
 			return nil, err
 		}
 		req.Header.Set("User-Agent", c.cfg.UserAgent)
@@ -144,7 +191,9 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body io.Rea
 		if err != nil {
 			lastErr = &Error{Code: CodeNetwork, Message: "network error", Retryable: isIdempotent(method), Cause: err}
 			if isIdempotent(method) && attempt < c.cfg.MaxRetries {
-				backoff(attempt)
+				if err := sleepCtx(ctx, c.backoffDelay(attempt)); err != nil {
+					return nil, err
+				}
 				continue
 			}
 			return nil, lastErr
@@ -155,14 +204,23 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body io.Rea
 		}
 
 		sdkErr := ErrorFromResponse(resp)
+		retryAfter, hasRetryAfter := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+		if hasRetryAfter {
+			sdkErr.RetryAfter = retryAfter
+		}
 		lastErr = sdkErr
 
 		if sdkErr.Retryable && attempt < c.cfg.MaxRetries && isIdempotent(method) {
-			delay := backoffDelay(attempt)
-			if ra := parseRetryAfter(resp.Header.Get("Retry-After")); ra > 0 && ra > delay {
-				delay = ra
+			delay := c.backoffDelay(attempt)
+			if hasRetryAfter {
+				if retryAfter > c.cfg.MaxRetryAfter {
+					return nil, sdkErr
+				}
+				delay = max(delay, retryAfter)
 			}
-			time.Sleep(delay)
+			if err := sleepCtx(ctx, delay); err != nil {
+				return nil, err
+			}
 			continue
 		}
 
@@ -180,31 +238,78 @@ func isIdempotent(method string) bool {
 	return false
 }
 
-func backoff(attempt int) {
-	time.Sleep(backoffDelay(attempt))
-}
-
-func backoffDelay(attempt int) time.Duration {
-	base := time.Duration(1<<uint(attempt)) * time.Second
-	jitter := time.Duration(rand.Intn(100)) * time.Millisecond
+// backoffDelay returns the exponential backoff for attempt, with up to a
+// tenth of the base added as jitter.
+func (c *Client) backoffDelay(attempt int) time.Duration {
+	base := c.backoffBase << uint(attempt)
+	jitter := time.Duration(rand.Int63n(int64(c.backoffBase/10) + 1))
 	return base + jitter
 }
 
-// parseRetryAfter parses a Retry-After header value into a duration.
-// Returns 0 if the header is absent or unparseable.
-func parseRetryAfter(value string) time.Duration {
+// sleepCtx waits for d, or until ctx is done.
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return &Error{Code: CodeNetwork, Message: "request cancelled", Cause: ctx.Err()}
+	case <-timer.C:
+		return nil
+	}
+}
+
+// maxRetryAfterSeconds is the most whole seconds a time.Duration holds;
+// parseRetryAfter saturates there rather than overflowing.
+const maxRetryAfterSeconds = int64(math.MaxInt64 / int64(time.Second))
+
+// parseRetryAfter parses a Retry-After value: either a count of seconds,
+// ASCII digits only, or an HTTP-date, rounded up to a whole second. Either
+// form saturates at maxRetryAfterSeconds rather than overflowing. It reports
+// false for an absent or invalid value, or a date that is not after now.
+func parseRetryAfter(value string, now time.Time) (time.Duration, bool) {
 	if value == "" {
-		return 0
+		return 0, false
 	}
-	if seconds, err := strconv.Atoi(value); err == nil && seconds > 0 {
-		return time.Duration(seconds) * time.Second
+	if isASCIIDigits(value) {
+		var seconds int64
+		for i := 0; i < len(value); i++ {
+			seconds = seconds*10 + int64(value[i]-'0')
+			if seconds > maxRetryAfterSeconds {
+				seconds = maxRetryAfterSeconds
+				break
+			}
+		}
+		return time.Duration(seconds) * time.Second, true
 	}
-	if t, err := http.ParseTime(value); err == nil {
-		if d := time.Until(t); d > 0 {
-			return d
+	t, err := http.ParseTime(value)
+	if err != nil {
+		return 0, false
+	}
+	// Sub saturates at the largest Duration, which is not a whole second,
+	// so rounding up from there would overflow to a negative delay.
+	d := t.Sub(now)
+	if d <= 0 {
+		return 0, false
+	}
+	if limit := time.Duration(maxRetryAfterSeconds) * time.Second; d > limit {
+		return limit, true
+	}
+	if rem := d % time.Second; rem != 0 {
+		d += time.Second - rem
+	}
+	return d, true
+}
+
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
 		}
 	}
-	return 0
+	return true
 }
 
 // doJSON is a convenience wrapper that decodes JSON responses.
@@ -227,6 +332,9 @@ func requireHTTPS(rawURL string) error {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return ErrUsage(fmt.Sprintf("invalid base URL: %s", rawURL))
+	}
+	if u.User != nil || u.Hostname() == "" || strings.ContainsAny(rawURL, "?#") {
+		return ErrUsage("base URL must be scheme://host[:port][/path], without userinfo, query or fragment")
 	}
 	host := u.Hostname()
 	isLocalhost := host == "localhost" || host == "127.0.0.1" || host == "::1"

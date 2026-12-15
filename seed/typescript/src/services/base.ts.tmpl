@@ -1,3 +1,5 @@
+import { pathSegment } from '../path-params.js'
+
 /** Base class for all generated service classes. */
 export class BaseService {
   constructor(
@@ -5,8 +7,8 @@ export class BaseService {
     protected readonly accountId: string,
   ) {}
 
-  /** Builds a path with the account ID prefix. */
+  /** Builds a path with the account ID, encoded as one segment, as its prefix. */
   protected path(segments: string): string {
-    return `/${this.accountId}${segments}`
+    return `/${pathSegment(this.accountId)}${segments}`
   }
 }

@@ -36,6 +36,7 @@ tracing = ["dep:tracing"]
 async-trait = "0.1"
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+hmac = "0.13"
 http = "1"
 jiff = { version = "1.0.1", default-features = false, features = ["serde", "std"] }
 percent-encoding = "2"
@@ -43,6 +44,7 @@ rand = "0.10"
 reqwest = { version = "0.13", default-features = false, features = ["http2"], optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { version = "0.11", default-features = false }
 thiserror = "2"
 tokio = { version = "1", features = ["sync", "time"] }
 tracing = { version = "0.1", optional = true }

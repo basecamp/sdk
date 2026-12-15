@@ -17,8 +17,9 @@ public enum {{.SwiftPackage}}Error: Error, Sendable, LocalizedError {
     /// Network connectivity error. Retryable.
     case network(message: String, cause: (any Error & Sendable)?)
 
-    /// Server or API error (typically 5xx).
-    case api(message: String, httpStatus: Int?, hint: String?, requestId: String?)
+    /// Server or API error (typically 5xx). `retryAfterSeconds` is the
+    /// response's Retry-After, when it carried a valid one.
+    case api(message: String, httpStatus: Int?, hint: String?, requestId: String?, retryAfterSeconds: Int? = nil)
 
     /// Validation error (HTTP 400, 422).
     case validation(message: String, httpStatus: Int, hint: String?, requestId: String?)
@@ -32,7 +33,7 @@ public enum {{.SwiftPackage}}Error: Error, Sendable, LocalizedError {
         switch self {
         case .rateLimit: true
         case .network: true
-        case .api(_, let status, _, _): status.map { $0 >= 500 } ?? false
+        case .api(_, let status, _, _, _): status.map { $0 >= 500 } ?? false
         default: false
         }
     }
@@ -44,7 +45,7 @@ public enum {{.SwiftPackage}}Error: Error, Sendable, LocalizedError {
         case .notFound: 404
         case .rateLimit: 429
         case .validation(_, let status, _, _): status
-        case .api(_, let status, _, _): status
+        case .api(_, let status, _, _, _): status
         case .network: nil
         case .usage: nil
         }
@@ -57,7 +58,7 @@ public enum {{.SwiftPackage}}Error: Error, Sendable, LocalizedError {
         case .notFound(let msg, _, _): msg
         case .rateLimit(let msg, _, _, _): msg
         case .network(let msg, _): msg
-        case .api(let msg, _, _, _): msg
+        case .api(let msg, _, _, _, _): msg
         case .validation(let msg, _, _, _): msg
         case .usage(let msg, _): msg
         }
@@ -69,10 +70,20 @@ public enum {{.SwiftPackage}}Error: Error, Sendable, LocalizedError {
         case .forbidden(_, _, let id): id
         case .notFound(_, _, let id): id
         case .rateLimit(_, _, _, let id): id
-        case .api(_, _, _, let id): id
+        case .api(_, _, _, let id, _): id
         case .validation(_, _, _, let id): id
         case .network: nil
         case .usage: nil
+        }
+    }
+
+    /// The response's Retry-After in seconds, on a rate-limit or API error
+    /// that carried a valid one.
+    public var retryAfterSeconds: Int? {
+        switch self {
+        case .rateLimit(_, let seconds, _, _): seconds
+        case .api(_, _, _, _, let seconds): seconds
+        default: nil
         }
     }
 
@@ -82,7 +93,15 @@ public enum {{.SwiftPackage}}Error: Error, Sendable, LocalizedError {
 
     // MARK: - Factory
 
-    static func fromHTTPResponse(status: Int, data: Data?, headers: [String: String], requestId: String?) -> {{.SwiftPackage}}Error {
+    /// Maps a non-2xx response. A 3xx is never followed, so it lands here as
+    /// `.api` with its status.
+    static func fromHTTPResponse(
+        status: Int,
+        data: Data?,
+        headers: [String: String],
+        requestId: String?,
+        retryAfterSeconds: Int? = nil
+    ) -> {{.SwiftPackage}}Error {
         let body = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         let message = truncate((body?["error"] as? String) ?? HTTPURLResponse.localizedString(forStatusCode: status))
         let hint = truncate(body?["error_description"] as? String)
@@ -91,9 +110,9 @@ public enum {{.SwiftPackage}}Error: Error, Sendable, LocalizedError {
         case 401: return .auth(message: message, hint: hint, requestId: requestId)
         case 403: return .forbidden(message: message, hint: hint, requestId: requestId)
         case 404: return .notFound(message: message, hint: hint, requestId: requestId)
-        case 429: return .rateLimit(message: message, retryAfterSeconds: nil, hint: hint, requestId: requestId)
+        case 429: return .rateLimit(message: message, retryAfterSeconds: retryAfterSeconds, hint: hint, requestId: requestId)
         case 400, 422: return .validation(message: message, httpStatus: status, hint: hint, requestId: requestId)
-        default: return .api(message: message, httpStatus: status, hint: hint, requestId: requestId)
+        default: return .api(message: message, httpStatus: status, hint: hint, requestId: requestId, retryAfterSeconds: retryAfterSeconds)
         }
     }
 

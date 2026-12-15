@@ -1,0 +1,30 @@
+import { {{.AppTitle}}Error, ErrorCode } from './errors.js'
+
+/**
+ * Percent-encodes a value as exactly one path segment. Everything outside
+ * the unreserved set (A-Z a-z 0-9 - . _ ~) is encoded, so the value cannot
+ * add a segment, a query or a fragment. "", "." and ".." are usage errors.
+ */
+export function pathSegment(value: string): string {
+  if (typeof value !== 'string' || value === '' || value === '.' || value === '..') {
+    throw new {{.AppTitle}}Error({ code: ErrorCode.Usage, message: `Invalid path segment: ${JSON.stringify(value)}` })
+  }
+  let encoded: string
+  try {
+    encoded = encodeURIComponent(value)
+  } catch {
+    throw new {{.AppTitle}}Error({ code: ErrorCode.Usage, message: 'Path segment is not well-formed Unicode' })
+  }
+  return encoded.replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase())
+}
+
+/**
+ * Renders an integer path parameter: a safe integer, a bigint, or a string
+ * of ASCII digits. Anything else is a usage error.
+ */
+export function integerPathParam(value: number | bigint | string): string {
+  if (typeof value === 'number' && Number.isSafeInteger(value)) return String(value)
+  if (typeof value === 'bigint') return value.toString()
+  if (typeof value === 'string' && /^[0-9]+$/.test(value)) return value
+  throw new {{.AppTitle}}Error({ code: ErrorCode.Usage, message: `Invalid integer path parameter: ${String(value)}` })
+}

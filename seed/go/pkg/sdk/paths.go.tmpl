@@ -1,0 +1,65 @@
+package sdk
+
+import (
+	"fmt"
+	"strconv"
+)
+
+// PathSegment percent-encodes value as a single path segment. Every byte
+// outside the unreserved set (ALPHA, DIGIT, "-", ".", "_", "~") is encoded,
+// including "/", "?", "#" and "%". An empty value, "." or ".." is a usage
+// error.
+func PathSegment(value string) (string, error) {
+	switch value {
+	case "", ".", "..":
+		return "", ErrUsage(fmt.Sprintf("invalid path segment: %q", value))
+	}
+	const hex = "0123456789ABCDEF"
+	buf := make([]byte, 0, len(value))
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if isUnreserved(c) {
+			buf = append(buf, c)
+		} else {
+			buf = append(buf, '%', hex[c>>4], hex[c&0x0f])
+		}
+	}
+	return string(buf), nil
+}
+
+// IntegerPathParam formats an integer path parameter. It accepts any Go
+// integer type, or a string of ASCII digits; anything else is a usage error.
+func IntegerPathParam(value any) (string, error) {
+	switch v := value.(type) {
+	case int:
+		return strconv.FormatInt(int64(v), 10), nil
+	case int8:
+		return strconv.FormatInt(int64(v), 10), nil
+	case int16:
+		return strconv.FormatInt(int64(v), 10), nil
+	case int32:
+		return strconv.FormatInt(int64(v), 10), nil
+	case int64:
+		return strconv.FormatInt(v, 10), nil
+	case uint:
+		return strconv.FormatUint(uint64(v), 10), nil
+	case uint8:
+		return strconv.FormatUint(uint64(v), 10), nil
+	case uint16:
+		return strconv.FormatUint(uint64(v), 10), nil
+	case uint32:
+		return strconv.FormatUint(uint64(v), 10), nil
+	case uint64:
+		return strconv.FormatUint(v, 10), nil
+	case string:
+		if isASCIIDigits(v) {
+			return v, nil
+		}
+	}
+	return "", ErrUsage(fmt.Sprintf("invalid integer path parameter: %v", value))
+}
+
+func isUnreserved(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' ||
+		c == '-' || c == '.' || c == '_' || c == '~'
+}

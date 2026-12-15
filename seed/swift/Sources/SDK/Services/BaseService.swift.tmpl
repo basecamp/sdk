@@ -4,16 +4,16 @@ import Foundation
 package class BaseService: Sendable {
     package let httpClient: HTTPClient
     package let accountId: String
-    package let baseURL: String
 
-    package init(httpClient: HTTPClient, accountId: String, baseURL: String) {
+    package init(httpClient: HTTPClient, accountId: String) {
         self.httpClient = httpClient
         self.accountId = accountId
-        self.baseURL = baseURL
     }
 
-    /// Builds a full URL with the account ID prefix.
-    package func url(_ path: String) -> String {
-        "\(baseURL)/\(accountId)\(path)"
+    /// Prefixes a path with the account ID, encoded as one segment. The
+    /// result goes to `HTTPClient.performRequest(method:path:)`, which builds
+    /// the URL on the base URL's origin.
+    package func path(_ path: String) throws -> String {
+        "/\(try Security.pathSegment(accountId))\(path)"
     }
 }

@@ -1,0 +1,39 @@
+package sdk
+
+import "testing"
+
+// Computed with: printf %s '{"kind":"todo_created","id":1}' | openssl dgst -sha256 -hmac whsec_test
+const (
+	webhookPayload   = `{"kind":"todo_created","id":1}`
+	webhookSecret    = "whsec_test"
+	webhookSignature = "4c48bf639e9b66cd78ef08263f48ec90dd13a7be29fbd6ca1b9e3f5ed8dd3c20"
+)
+
+func TestComputeWebhookSignature(t *testing.T) {
+	if got := ComputeWebhookSignature([]byte(webhookPayload), webhookSecret); got != webhookSignature {
+		t.Errorf("ComputeWebhookSignature = %q, want %q", got, webhookSignature)
+	}
+}
+
+func TestVerifyWebhookSignature(t *testing.T) {
+	payload := []byte(webhookPayload)
+	tests := []struct {
+		name              string
+		payload           []byte
+		signature, secret string
+		want              bool
+	}{
+		{"known vector", payload, webhookSignature, webhookSecret, true},
+		{"tampered payload", []byte(webhookPayload + " "), webhookSignature, webhookSecret, false},
+		{"wrong secret", payload, webhookSignature, "other", false},
+		{"truncated signature", payload, webhookSignature[:63], webhookSecret, false},
+		{"empty secret", payload, ComputeWebhookSignature(payload, ""), "", false},
+		{"empty signature", payload, "", webhookSecret, false},
+		{"empty both", nil, "", "", false},
+	}
+	for _, tt := range tests {
+		if got := VerifyWebhookSignature(tt.payload, tt.signature, tt.secret); got != tt.want {
+			t.Errorf("%s: VerifyWebhookSignature = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}

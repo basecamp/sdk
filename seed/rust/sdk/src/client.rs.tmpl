@@ -549,7 +549,17 @@ impl AccountClient {
                         }
                         return Err(cause);
                     }
-                    if eligible && attempt < attempts && retry.retry_on.contains(&status.as_u16()) {
+                    // A wait past the ceiling is not slept: the response is handed back
+                    // as its error, carrying the server's value.
+                    let waitable = retry_after.is_none_or(|seconds| {
+                        Duration::from_secs(u64::from(seconds))
+                            <= self.shared.config.max_retry_after
+                    });
+                    if eligible
+                        && attempt < attempts
+                        && waitable
+                        && retry.retry_on.contains(&status.as_u16())
+                    {
                         let cause = Error::from_response(status, response.headers(), &[]);
                         crate::hooks::guarded(|| {
                             hooks.on_request_end(
@@ -780,21 +790,28 @@ const ACCOUNT_SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPH
 fn parse_base_url(base_url: &str) -> Result<Url, Error> {
     // The input is never echoed: a mistyped URL may carry a credential the parser
     // refused before the userinfo check below could, and the error reaches logs.
-    let mut url = Url::parse(base_url.trim_end_matches('/'))
+    let url = Url::parse(base_url.trim_end_matches('/'))
         .map_err(|error| Error::usage(format!("base URL could not be parsed: {error}")))?;
     if url.cannot_be_a_base() || url.host_str().is_none() {
         return Err(Error::usage("base URL has no host"));
     }
     // Credentials travel in the Authorization header, never in the URL: a userinfo part
     // would be stored, printed by every Debug and sent to the transport on each request.
-    if !url.username().is_empty() || url.password().is_some() {
+    // The parser drops an empty one (`https://@host`), so the raw authority is checked too.
+    let authority = base_url
+        .split_once("://")
+        .map_or("", |(_, rest)| rest.split('/').next().unwrap_or(""));
+    if !url.username().is_empty() || url.password().is_some() || authority.contains('@') {
         return Err(Error::usage(
             "base URL must not carry a username or password",
         ));
     }
+    // A query or fragment on the base URL is refused rather than dropped, as every
+    // other client refuses it; an empty one (`?`, `#`) counts.
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(Error::usage("base URL must not carry a query or fragment"));
+    }
     require_secure_endpoint(&url).map_err(|_| Error::usage("base URL must use HTTPS"))?;
-    url.set_query(None);
-    url.set_fragment(None);
     Ok(url)
 }
 
@@ -1023,6 +1040,34 @@ mod tests {
                 .message(),
             "base URL must not carry a username or password"
         );
+        for with_userinfo in ["https://@api.example.com", "https://:@api.example.com"] {
+            assert_eq!(
+                Client::builder(Config::default().with_base_url(with_userinfo))
+                    .access_token("a")
+                    .build()
+                    .unwrap_err()
+                    .message(),
+                "base URL must not carry a username or password",
+                "{with_userinfo}"
+            );
+        }
+        for with_query_or_fragment in [
+            "https://api.example.com?a=b",
+            "https://api.example.com?",
+            "https://api.example.com#frag",
+            "https://api.example.com/#",
+            "https://api.example.com/base?a=b/",
+        ] {
+            assert_eq!(
+                Client::builder(Config::default().with_base_url(with_query_or_fragment))
+                    .access_token("a")
+                    .build()
+                    .unwrap_err()
+                    .message(),
+                "base URL must not carry a query or fragment",
+                "{with_query_or_fragment}"
+            );
+        }
         let unparseable =
             Config::default().with_base_url("https://user:secret@api.example.com:bad");
         let error = Client::builder(unparseable)
@@ -1108,6 +1153,83 @@ mod tests {
         assert!(error.is_deadline_exceeded(), "{error:?}");
         assert_eq!(http.sent.lock().unwrap().len(), 1);
         assert_eq!(counting.retries.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_retry_after_past_the_ceiling_is_handed_back_not_slept() {
+        let http = Arc::new(Scripted::new(vec![
+            (429, vec![("retry-after", "86400")], ""),
+            (200, vec![], r#"{"id": 1}"#),
+        ]));
+        let account = client(http.clone());
+        let error = tokio::time::timeout(
+            Duration::from_secs(5),
+            account.execute(account.operation(&GET_WIDGET, &[&1])),
+        )
+        .await
+        .expect("a day-long Retry-After was slept")
+        .unwrap_err();
+        assert_eq!(error.code(), ErrorCode::RateLimit, "{error:?}");
+        assert_eq!(error.retry_after(), Some(86_400));
+        assert_eq!(http.sent.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_retry_after_at_the_ceiling_is_waited_out() {
+        let http = Arc::new(Scripted::new(vec![
+            (429, vec![("retry-after", "60")], ""),
+            (200, vec![], r#"{"id": 1}"#),
+        ]));
+        let account = client(http.clone());
+        let started = tokio::time::Instant::now();
+        let response = account
+            .execute(account.operation(&GET_WIDGET, &[&1]))
+            .await
+            .unwrap();
+        assert_eq!(response.status, StatusCode::OK);
+        assert!(started.elapsed() >= crate::config::DEFAULT_MAX_RETRY_AFTER);
+        assert_eq!(http.sent.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_retry_after_ceiling_is_the_configured_one() {
+        let account = |http: Arc<Scripted>| {
+            Client::builder(Config {
+                max_jitter: Duration::ZERO,
+                max_retry_after: Duration::from_secs(1),
+                ..Default::default()
+            })
+            .access_token("secret")
+            .http_client(http)
+            .build()
+            .unwrap()
+            .for_account("999")
+        };
+        let waited = Arc::new(Scripted::new(vec![
+            (503, vec![("retry-after", "1")], ""),
+            (200, vec![], r#"{"id": 1}"#),
+        ]));
+        let client = account(waited.clone());
+        assert!(
+            client
+                .execute(client.operation(&GET_WIDGET, &[&1]))
+                .await
+                .is_ok()
+        );
+        assert_eq!(waited.sent.lock().unwrap().len(), 2);
+
+        let refused = Arc::new(Scripted::new(vec![
+            (503, vec![("retry-after", "2")], ""),
+            (200, vec![], r#"{"id": 1}"#),
+        ]));
+        let client = account(refused.clone());
+        let error = client
+            .execute(client.operation(&GET_WIDGET, &[&1]))
+            .await
+            .unwrap_err();
+        assert_eq!(error.http_status(), Some(503), "{error:?}");
+        assert_eq!(error.retry_after(), Some(2));
+        assert_eq!(refused.sent.lock().unwrap().len(), 1);
     }
 
     /// How many of the transport's bodies are still alive as each resend is announced.

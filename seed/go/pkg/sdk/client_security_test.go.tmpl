@@ -1,0 +1,445 @@
+package sdk
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestRequestPathOffOriginIsRefusedBeforeAuth(t *testing.T) {
+	for _, path := range []string{"@evil.example/x", "//evil.example/x", "", "x", ".evil.example/x", ":8443/x"} {
+		t.Run(path, func(t *testing.T) {
+			tp := &countingProvider{}
+			c := newTestClient(t, "https://api.example.com", tp)
+			transport := &countingTransport{}
+			c.httpClient.Transport = transport
+
+			_, err := c.doRequest(context.Background(), "GET", path, nil)
+
+			if sdkErr := asError(t, err); sdkErr.Code != CodeUsage {
+				t.Errorf("code = %q, want %q", sdkErr.Code, CodeUsage)
+			}
+			if n := transport.calls.Load(); n != 0 {
+				t.Errorf("requests sent = %d, want 0", n)
+			}
+			if n := tp.calls.Load(); n != 0 {
+				t.Errorf("token provider calls = %d, want 0", n)
+			}
+		})
+	}
+}
+
+func TestRequestURLOffOriginIsRefusedBeforeAuth(t *testing.T) {
+	tp := &countingProvider{}
+	c := newTestClient(t, "https://api.example.com", tp)
+	transport := &countingTransport{}
+	c.httpClient.Transport = transport
+	c.cfg.BaseURL = "api.example.com" // no scheme: the built URL has no host
+
+	_, err := c.doRequest(context.Background(), "GET", "/x", nil)
+
+	if sdkErr := asError(t, err); sdkErr.Code != CodeUsage {
+		t.Errorf("code = %q, want %q", sdkErr.Code, CodeUsage)
+	}
+	if n := transport.calls.Load(); n != 0 {
+		t.Errorf("requests sent = %d, want 0", n)
+	}
+	if n := tp.calls.Load(); n != 0 {
+		t.Errorf("token provider calls = %d, want 0", n)
+	}
+}
+
+func TestEncodedSegmentReachesServerAsOneSegment(t *testing.T) {
+	var got atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.Store(r.URL.EscapedPath())
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL, &StaticTokenProvider{Token: "t"})
+
+	seg, err := PathSegment("a/b?c#d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.doRequest(context.Background(), "GET", "/buckets/"+seg+"/x", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if want := "/buckets/a%2Fb%3Fc%23d/x"; got.Load() != want {
+		t.Errorf("server saw path %v, want %q", got.Load(), want)
+	}
+}
+
+func TestNewClientRefusesBaseURLWithUserinfoQueryFragmentOrNoHost(t *testing.T) {
+	for _, base := range []string{"https://user@api.example.com", "https://@api.example.com", "https://api.example.com#frag", "https://api.example.com?a=b", "https://api.example.com/#", "https://api.example.com?", "https://", "https://:443", "https://:443/v1", "http://:8080"} {
+		if _, err := NewClient(&Config{BaseURL: base}, &StaticTokenProvider{}); err == nil {
+			t.Errorf("NewClient(%q) succeeded, want usage error", base)
+		}
+	}
+}
+
+func TestIsSameOrigin(t *testing.T) {
+	tests := []struct {
+		base, target string
+		want         bool
+	}{
+		{"https://api.example.com", "https://api.example.com/x", true},
+		{"https://api.example.com", "https://api.example.com:443/x", true},
+		{"https://api.example.com:443", "https://api.example.com/x", true},
+		{"http://localhost", "http://localhost:80/x", true},
+		{"https://API.Example.com", "https://api.example.com/x", true},
+		{"HTTPS://api.example.com", "https://api.example.com/x", true},
+		{"http://[::1]:8080", "http://[::1]:8080/x", true},
+		{"https://api.example.com", "/relative", true},
+		{"https://api.example.com", "https://api.example.com:8443/x", false},
+		{"https://api.example.com", "http://api.example.com/x", false},
+		{"https://api.example.com", "https://evil.example/x", false},
+		{"https://api.example.com", "https://api.example.com@evil.example/x", false},
+		{"https://api.example.com", "//evil.example/x", false},
+		{"http://[::1]:8080", "http://[::1]:8081/x", false},
+		// U+212A KELVIN SIGN folds to "k" under Unicode rules but not in ASCII.
+		{"https://kelvin.example", "https://Kelvin.example/x", false},
+		{"https://api.example.com", "ftp://api.example.com/x", false},
+	}
+	for _, tt := range tests {
+		if got := IsSameOrigin(tt.base, tt.target); got != tt.want {
+			t.Errorf("IsSameOrigin(%q, %q) = %v, want %v", tt.base, tt.target, got, tt.want)
+		}
+	}
+}
+
+func TestRedirectIsNotFollowed(t *testing.T) {
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		elsewhere.Add(1)
+		w.Write([]byte(`{}`))
+	}))
+	defer other.Close()
+
+	for _, tt := range []struct {
+		method string
+		status int
+	}{
+		{"GET", http.StatusFound},
+		{"POST", http.StatusTemporaryRedirect},
+	} {
+		t.Run(tt.method, func(t *testing.T) {
+			elsewhere.Store(0)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Location", other.URL+"/x")
+				w.Header().Set("X-Request-Id", "req-123")
+				w.WriteHeader(tt.status)
+			}))
+			defer srv.Close()
+			c := newTestClient(t, srv.URL, &StaticTokenProvider{Token: "t"})
+
+			var body io.Reader
+			if tt.method == "POST" {
+				body = strings.NewReader(`{"a":1}`)
+			}
+			_, err := c.doRequest(context.Background(), tt.method, "/x", body)
+
+			if err == nil {
+				t.Fatal("redirect was followed to a success")
+			}
+			sdkErr := asError(t, err)
+			if sdkErr.HTTPStatus != tt.status || sdkErr.Code != CodeAPI || sdkErr.RequestID != "req-123" {
+				t.Errorf("error = {code %q, status %d, request id %q}, want {%q, %d, %q}",
+					sdkErr.Code, sdkErr.HTTPStatus, sdkErr.RequestID, CodeAPI, tt.status, "req-123")
+			}
+			if n := elsewhere.Load(); n != 0 {
+				t.Errorf("redirect target received %d requests, want 0", n)
+			}
+		})
+	}
+}
+
+func TestRetryAfterOverCeilingReturnsAtOnce(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Retry-After", "86400")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL, &StaticTokenProvider{Token: "t"})
+
+	err := within(t, 5*time.Second, func() error {
+		_, err := c.doRequest(context.Background(), "GET", "/x", nil)
+		return err
+	})
+
+	sdkErr := asError(t, err)
+	if sdkErr.Code != CodeRateLimit || sdkErr.HTTPStatus != 429 {
+		t.Errorf("error = {code %q, status %d}, want {%q, 429}", sdkErr.Code, sdkErr.HTTPStatus, CodeRateLimit)
+	}
+	if sdkErr.RetryAfter != 86400*time.Second {
+		t.Errorf("RetryAfter = %v, want 24h", sdkErr.RetryAfter)
+	}
+	if n := hits.Load(); n != 1 {
+		t.Errorf("requests = %d, want 1", n)
+	}
+}
+
+// A far-future HTTP-date is past the ceiling too: its delay saturates rather
+// than overflowing to a negative one that would be retried at once.
+func TestRetryAfterFarFutureDateReturnsAtOnce(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Retry-After", "Tue, 31 Dec 2999 00:00:00 GMT")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL, &StaticTokenProvider{Token: "t"})
+	c.backoffBase = time.Millisecond
+
+	err := within(t, 5*time.Second, func() error {
+		_, err := c.doRequest(context.Background(), "GET", "/x", nil)
+		return err
+	})
+
+	sdkErr := asError(t, err)
+	if sdkErr.HTTPStatus != 503 || sdkErr.RetryAfter <= c.cfg.MaxRetryAfter {
+		t.Errorf("error = {status %d, RetryAfter %v}, want {503, past %v}", sdkErr.HTTPStatus, sdkErr.RetryAfter, c.cfg.MaxRetryAfter)
+	}
+	if n := hits.Load(); n != 1 {
+		t.Errorf("requests = %d, want 1", n)
+	}
+}
+
+func TestRetryAfterWithinCeilingIsHonoured(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL, &StaticTokenProvider{Token: "t"}, WithMaxRetryAfter(2*time.Second))
+
+	start := time.Now()
+	err := within(t, 10*time.Second, func() error {
+		resp, err := c.doRequest(context.Background(), "GET", "/x", nil)
+		if err == nil {
+			resp.Body.Close()
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatalf("doRequest: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed < 900*time.Millisecond {
+		t.Errorf("retried after %v, want at least the 1s Retry-After", elapsed)
+	}
+	if n := hits.Load(); n != 2 {
+		t.Errorf("requests = %d, want 2", n)
+	}
+}
+
+func TestRetryAfterShorterThanBackoffKeepsBackoff(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL, &StaticTokenProvider{Token: "t"})
+	c.backoffBase = 200 * time.Millisecond
+
+	start := time.Now()
+	resp, err := c.doRequest(context.Background(), "GET", "/x", nil)
+	if err != nil {
+		t.Fatalf("doRequest: %v", err)
+	}
+	resp.Body.Close()
+	if elapsed := time.Since(start); elapsed < 200*time.Millisecond {
+		t.Errorf("retried after %v, want at least the 200ms backoff", elapsed)
+	}
+}
+
+func TestRetryAfterIsKeptOnErrorForPOST(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Retry-After", "7")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL, &StaticTokenProvider{Token: "t"})
+
+	_, err := c.doRequest(context.Background(), "POST", "/x", strings.NewReader(`{}`))
+
+	if sdkErr := asError(t, err); sdkErr.RetryAfter != 7*time.Second {
+		t.Errorf("RetryAfter = %v, want 7s", sdkErr.RetryAfter)
+	}
+	if n := hits.Load(); n != 1 {
+		t.Errorf("requests = %d, want 1", n)
+	}
+}
+
+func TestPOSTIsNotRetriedOn503(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL, &StaticTokenProvider{Token: "t"})
+
+	_, err := c.doRequest(context.Background(), "POST", "/x", strings.NewReader(`{}`))
+
+	if sdkErr := asError(t, err); sdkErr.HTTPStatus != 503 {
+		t.Errorf("status = %d, want 503", sdkErr.HTTPStatus)
+	}
+	if n := hits.Load(); n != 1 {
+		t.Errorf("requests = %d, want 1", n)
+	}
+}
+
+func TestRetriesOnlyIdempotentMethodsOnNetworkError(t *testing.T) {
+	for _, tt := range []struct {
+		method string
+		want   int32
+	}{
+		{"POST", 1},
+		{"PATCH", 1},
+		{"GET", 4},
+		{"HEAD", 4},
+		{"PUT", 4},
+		{"DELETE", 4},
+		{"OPTIONS", 4},
+	} {
+		t.Run(tt.method, func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err == nil {
+					conn.Close()
+				}
+			}))
+			defer srv.Close()
+			c := newTestClient(t, srv.URL, &StaticTokenProvider{Token: "t"})
+
+			err := within(t, 10*time.Second, func() error {
+				_, err := c.doRequest(context.Background(), tt.method, "/x", strings.NewReader(`{}`))
+				return err
+			})
+
+			if sdkErr := asError(t, err); sdkErr.Code != CodeNetwork {
+				t.Errorf("code = %q, want %q", sdkErr.Code, CodeNetwork)
+			}
+			if n := hits.Load(); n != tt.want {
+				t.Errorf("requests = %d, want %d", n, tt.want)
+			}
+		})
+	}
+}
+
+func TestCancellationEndsBackoffWait(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL, &StaticTokenProvider{Token: "t"})
+	c.backoffBase = 10 * time.Second
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	defer cancel()
+
+	start := time.Now()
+	err := within(t, 3*time.Second, func() error {
+		_, err := c.doRequest(ctx, "GET", "/x", nil)
+		return err
+	})
+
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want one wrapping context.Canceled", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("returned after %v, want promptly after cancellation", elapsed)
+	}
+	if n := hits.Load(); n != 1 {
+		t.Errorf("requests = %d, want 1", n)
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	tests := []struct {
+		value  string
+		want   time.Duration
+		wantOK bool
+	}{
+		{"", 0, false},
+		{"0", 0, true},
+		{"5", 5 * time.Second, true},
+		{"0005", 5 * time.Second, true},
+		{"+5", 0, false},
+		{"-5", 0, false},
+		{"1.5", 0, false},
+		{" 5", 0, false},
+		{"5s", 0, false},
+		{"٥", 0, false}, // ARABIC-INDIC DIGIT FIVE
+		{"99999999999999999999999999", time.Duration(int64(^uint64(0)>>1)/int64(time.Second)) * time.Second, true},
+		{"Tue, 31 Dec 2999 00:00:00 GMT", time.Duration(int64(^uint64(0)>>1)/int64(time.Second)) * time.Second, true},
+		{now.Add(-time.Minute).Format(http.TimeFormat), 0, false},
+		{"Fri, 31 Dec 1999 23:59:59 GMT", 0, false},
+		// The obsolete RFC 850 and asctime forms are HTTP-dates too (RFC 9110 §5.6.7).
+		{"Friday, 02-Jan-26 03:04:07 GMT", 2 * time.Second, true},
+		{"Fri Jan  2 03:04:07 2026", 2 * time.Second, true},
+		{"not a date", 0, false},
+	}
+	for _, tt := range tests {
+		got, ok := parseRetryAfter(tt.value, now)
+		if ok != tt.wantOK || got != tt.want {
+			t.Errorf("parseRetryAfter(%q) = %v, %v; want %v, %v", tt.value, got, ok, tt.want, tt.wantOK)
+		}
+	}
+
+	// An HTTP-date has whole-second precision; a fractional now rounds up.
+	frac := now.Add(-300 * time.Millisecond)
+	if got, ok := parseRetryAfter(now.Add(2*time.Second).Format(http.TimeFormat), frac); !ok || got != 3*time.Second {
+		t.Errorf("date 2.3s ahead = %v, %v; want 3s, true", got, ok)
+	}
+	if got, ok := parseRetryAfter(now.Add(2*time.Second).Format(http.TimeFormat), now); !ok || got != 2*time.Second {
+		t.Errorf("date 2s ahead = %v, %v; want 2s, true", got, ok)
+	}
+}
+
+func TestForAccount(t *testing.T) {
+	c := newTestClient(t, "https://api.example.com", &StaticTokenProvider{})
+	for _, bad := range []string{"", ".", ".."} {
+		if _, err := c.ForAccount(bad); err == nil {
+			t.Errorf("ForAccount(%q) succeeded, want usage error", bad)
+		} else if sdkErr := asError(t, err); sdkErr.Code != CodeUsage {
+			t.Errorf("ForAccount(%q) code = %q, want %q", bad, sdkErr.Code, CodeUsage)
+		}
+	}
+	a, err := c.ForAccount("12/34")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := a.path("/projects.json"), "/12%2F34/projects.json"; got != want {
+		t.Errorf("path = %q, want %q", got, want)
+	}
+}

@@ -1,0 +1,176 @@
+import Foundation
+
+/// Request-safety helpers: the URL chokepoint, path parameters and Retry-After.
+package enum Security {
+    /// Builds the request URL from the base URL and a path that starts with "/"
+    /// and not "//". The result must keep the base URL's origin; anything else
+    /// is a usage error, thrown before any credential is read.
+    package static func requestURL(baseURL: String, path: String) throws -> URL {
+        guard path.hasPrefix("/"), !path.hasPrefix("//") else {
+            throw {{.SwiftPackage}}Error.usage(message: "Request path must start with a single \"/\"", hint: nil)
+        }
+        let base = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
+        guard let url = URL(string: base + path),
+              let expected = origin(of: baseURL),
+              origin(of: url.absoluteString) == expected
+        else {
+            throw {{.SwiftPackage}}Error.usage(message: "Request URL is not on the base URL's origin", hint: nil)
+        }
+        return url
+    }
+
+    /// The base URL must be scheme://host[:port][/path], with no userinfo, query
+    /// or fragment: request paths are appended to it as text, so a query or
+    /// fragment would swallow them. HTTPS, or plain HTTP to localhost. The raw
+    /// string is checked for "@" in the authority, "?" and "#", since the
+    /// parser drops an empty userinfo, query or fragment.
+    package static func validateBaseURL(_ baseURL: String) throws {
+        let authority = baseURL.components(separatedBy: "://").dropFirst().first?
+            .split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+        guard let url = URL(string: baseURL),
+              let host = url.host, !host.isEmpty,
+              !authority.contains("@"), !baseURL.contains("?"), !baseURL.contains("#")
+        else {
+            throw {{.SwiftPackage}}Error.usage(
+                message: "Base URL must be scheme://host[:port][/path], without userinfo, query or fragment",
+                hint: nil
+            )
+        }
+        let isLocalhost = host == "localhost" || host == "127.0.0.1" || host == "::1"
+        guard url.scheme == "https" || isLocalhost else {
+            throw {{.SwiftPackage}}Error.usage(message: "Base URL must use HTTPS: \(baseURL)", hint: nil)
+        }
+    }
+
+    /// Scheme, host and port: scheme and host lowercased in ASCII only, a
+    /// missing port filled with the scheme's default. Foundation's parser has
+    /// already IDNA-mapped a non-ASCII host (U+212A becomes "k"), and that
+    /// mapped host is the one URLSession connects to, so it is what's compared.
+    package static func origin(of url: String) -> String? {
+        guard let components = URLComponents(string: url),
+              let scheme = components.scheme.map(asciiLowercased),
+              let host = components.host.map(asciiLowercased), !host.isEmpty
+        else { return nil }
+        let port = components.port ?? (scheme == "https" ? 443 : scheme == "http" ? 80 : nil)
+        guard let port else { return nil }
+        return "\(scheme)://\(host):\(port)"
+    }
+
+    /// Encodes one path parameter as exactly one segment: every UTF-8 byte
+    /// outside the unreserved set is percent-encoded, so "/", "?", "#" and "%"
+    /// can't add a segment, a query or a fragment. "", "." and ".." are refused,
+    /// since a client or proxy may fold them.
+    package static func pathSegment(_ value: String) throws -> String {
+        guard !value.isEmpty, value != ".", value != ".." else {
+            throw {{.SwiftPackage}}Error.usage(message: "Path parameter must not be empty, \".\" or \"..\"", hint: nil)
+        }
+        var encoded = ""
+        for byte in value.utf8 {
+            if isUnreserved(byte) {
+                encoded.append(Character(Unicode.Scalar(byte)))
+            } else {
+                encoded += String(format: "%%%02X", byte)
+            }
+        }
+        return encoded
+    }
+
+    /// A path parameter declared as an integer.
+    package static func integerParam(_ value: Int) -> String {
+        String(value)
+    }
+
+    /// A path parameter declared as an integer, given as a string of ASCII digits only.
+    package static func integerParam(_ value: String) throws -> String {
+        guard !value.isEmpty, value.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) else {
+            throw {{.SwiftPackage}}Error.usage(message: "Path parameter must be an integer", hint: nil)
+        }
+        return value
+    }
+
+    /// Parses a Retry-After value into whole seconds: 1*DIGIT (no sign, no
+    /// fraction; too large for Int saturates at Int.max), or an HTTP-date in
+    /// any of its three forms, rounded up to the next second and floored at
+    /// zero. Anything else is nil, and the ordinary backoff applies.
+    package static func parseRetryAfter(_ value: String?, now: Date = Date()) -> Int? {
+        guard let value, !value.isEmpty else { return nil }
+        if value.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) {
+            return Int(value) ?? Int.max
+        }
+        guard let date = parseHTTPDate(value, now: now) else { return nil }
+        let seconds = date.timeIntervalSince(now).rounded(.up)
+        return seconds >= Double(Int.max) ? Int.max : max(0, Int(seconds))
+    }
+
+    private static let dayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    private static let longDayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    private static let monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    /// An HTTP-date (RFC 9110 §5.6.7) and nothing else, matched exactly:
+    /// IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`), RFC 850
+    /// (`Sunday, 06-Nov-94 08:49:37 GMT`) or asctime (`Sun Nov  6 08:49:37 1994`),
+    /// case-sensitive, single spaces, GMT only. A field out of range (Feb 30,
+    /// hour 24) is not a date; a leap second (`:60`) names the moment it ends.
+    /// An RFC 850 two-digit year falls in the century that puts it no more
+    /// than 50 years after `now`.
+    private static func parseHTTPDate(_ value: String, now: Date) -> Date? {
+        let parts = value.split(separator: " ", omittingEmptySubsequences: false)
+        var year: Int?, month: Int?, day: Int?, time: Substring?
+        if parts.count == 6, parts[0].hasSuffix(","), dayNames.contains(String(parts[0].dropLast())), parts[5] == "GMT" {
+            // IMF-fixdate
+            (day, month, year, time) = (digits(parts[1], count: 2), monthNames.firstIndex(of: String(parts[2])),
+                                        digits(parts[3], count: 4), parts[4])
+        } else if parts.count == 4, parts[0].hasSuffix(","), longDayNames.contains(String(parts[0].dropLast())), parts[3] == "GMT" {
+            // RFC 850
+            let date = parts[1].split(separator: "-", omittingEmptySubsequences: false)
+            if date.count == 3, let twoDigit = digits(date[2], count: 2) {
+                var calendar = Calendar(identifier: .gregorian)
+                calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+                let thisYear = calendar.component(.year, from: now)
+                var full = thisYear - thisYear % 100 + twoDigit
+                if full > thisYear + 50 { full -= 100 } else if full <= thisYear - 50 { full += 100 }
+                (day, month, year, time) = (digits(date[0], count: 2), monthNames.firstIndex(of: String(date[1])), full, parts[2])
+            }
+        } else if parts.count == 5 || (parts.count == 6 && parts[2].isEmpty), dayNames.contains(String(parts[0])) {
+            // asctime: the day is two digits, or a space and one digit
+            let padded = parts.count == 6
+            (month, day, time, year) = (monthNames.firstIndex(of: String(parts[1])),
+                                        digits(parts[padded ? 3 : 2], count: padded ? 1 : 2),
+                                        parts[parts.count - 2], digits(parts[parts.count - 1], count: 4))
+        }
+        guard let year, let month, let day, let time else { return nil }
+        let clock = time.split(separator: ":", omittingEmptySubsequences: false)
+        guard clock.count == 3,
+              let hour = digits(clock[0], count: 2), hour <= 23,
+              let minute = digits(clock[1], count: 2), minute <= 59,
+              let second = digits(clock[2], count: 2), second <= 60
+        else { return nil }
+        let leapYear = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+        let daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month]
+        guard day >= 1, day <= daysInMonth else { return nil }
+        // Days since 1970-01-01 in the proleptic Gregorian calendar.
+        let y = month < 2 ? year - 1 : year
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yearOfEra = y - era * 400
+        let dayOfYear = (153 * ((month + 10) % 12) + 2) / 5 + day - 1
+        let days = era * 146_097 + yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear - 719_468
+        return Date(timeIntervalSince1970: TimeInterval(days * 86_400 + hour * 3_600 + minute * 60 + second))
+    }
+
+    /// Exactly `count` ASCII digits, read as a number.
+    private static func digits(_ s: Substring, count: Int) -> Int? {
+        guard s.utf8.count == count, s.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) else { return nil }
+        return s.utf8.reduce(0) { $0 * 10 + Int($1 - 0x30) }
+    }
+
+    private static func isUnreserved(_ byte: UInt8) -> Bool {
+        switch byte {
+        case 0x41...0x5A, 0x61...0x7A, 0x30...0x39, 0x2D, 0x2E, 0x5F, 0x7E: true
+        default: false
+        }
+    }
+
+    private static func asciiLowercased(_ s: String) -> String {
+        String(decoding: s.utf8.map { (0x41...0x5A).contains($0) ? $0 + 0x20 : $0 }, as: UTF8.self)
+    }
+}

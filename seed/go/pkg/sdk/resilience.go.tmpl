@@ -7,12 +7,12 @@ import (
 
 // CircuitBreaker implements the circuit breaker pattern.
 type CircuitBreaker struct {
-	mu            sync.Mutex
-	failures      int
-	threshold     int
-	resetTimeout  time.Duration
-	lastFailure   time.Time
-	open          bool
+	mu           sync.Mutex
+	failures     int
+	threshold    int
+	resetTimeout time.Duration
+	lastFailure  time.Time
+	open         bool
 }
 
 // NewCircuitBreaker creates a new CircuitBreaker.

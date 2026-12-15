@@ -6,6 +6,10 @@ public protocol Transport: Sendable {
 }
 
 /// Production transport that delegates to URLSession.
+///
+/// Redirects are never followed: each task carries a delegate that declines
+/// them, so a 3xx comes back as the response, whatever session is passed in.
+/// A followed hop could carry the credential to another origin.
 public struct URLSessionTransport: Transport, Sendable {
     private let session: URLSession
 
@@ -14,6 +18,20 @@ public struct URLSessionTransport: Transport, Sendable {
     }
 
     public func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try await session.data(for: request)
+        try await session.data(for: request, delegate: RedirectRefusal.shared)
+    }
+}
+
+/// Task delegate that declines every redirect, so the 3xx is the response.
+final class RedirectRefusal: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = RedirectRefusal()
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        nil
     }
 }

@@ -14,6 +14,9 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const DEFAULT_MAX_RETRIES: u32 = 3;
 /// The most jitter added to a locally computed backoff.
 pub const DEFAULT_MAX_JITTER: Duration = Duration::from_millis(100);
+/// The longest `Retry-After` the client waits out before a retry. A longer one is handed
+/// back as the response's error rather than slept, since no caller would wait it out.
+pub const DEFAULT_MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 /// How many pages an auto-paginating read follows before it stops and says so.
 pub const DEFAULT_MAX_PAGES: usize = 10_000;
 /// The most of a successful body the client will hold in memory.
@@ -36,6 +39,10 @@ pub struct Config {
     pub max_retries: u32,
     /// The most jitter added to a locally computed backoff.
     pub max_jitter: Duration,
+    /// The longest `Retry-After` waited out before a retry. A response asking for longer is
+    /// not resent: it surfaces as its error (`rate_limit` for a 429), and
+    /// [`Error::retry_after`] carries the server's value.
+    pub max_retry_after: Duration,
     /// How many pages an auto-paginating read follows.
     pub max_pages: usize,
     /// The most of a successful body the client will hold in memory.
@@ -52,6 +59,7 @@ impl Default for Config {
             timeout: DEFAULT_TIMEOUT,
             max_retries: DEFAULT_MAX_RETRIES,
             max_jitter: DEFAULT_MAX_JITTER,
+            max_retry_after: DEFAULT_MAX_RETRY_AFTER,
             max_pages: DEFAULT_MAX_PAGES,
             max_response_body_bytes: MAX_RESPONSE_BODY_BYTES,
             operation_deadline: None,

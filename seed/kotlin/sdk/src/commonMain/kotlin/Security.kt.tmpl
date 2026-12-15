@@ -1,0 +1,201 @@
+package {{.KotlinPackage}}
+
+import io.ktor.http.Url
+import io.ktor.util.date.GMTDate
+import io.ktor.util.date.getTimeMillis
+
+/** Request-safety helpers: the URL chokepoint, path parameters and Retry-After. */
+object Security {
+    /**
+     * Builds the request URL from the base URL and a path that starts with "/"
+     * and not "//". The result must keep the base URL's origin; anything else is
+     * a usage error, thrown before any credential is read.
+     */
+    fun requestUrl(baseUrl: String, path: String): String {
+        if (!path.startsWith("/") || path.startsWith("//")) {
+            throw {{.AppTitle}}Exception.Usage("Request path must start with a single \"/\"")
+        }
+        val url = baseUrl.trimEnd('/') + path
+        val expected = origin(baseUrl)
+        if (expected == null || origin(url) != expected) {
+            throw {{.AppTitle}}Exception.Usage("Request URL is not on the base URL's origin")
+        }
+        return url
+    }
+
+    /**
+     * The base URL must be scheme://host[:port][/path], with no userinfo, query
+     * or fragment: request paths are appended to it as text, so a query or
+     * fragment would swallow them. HTTPS, or plain HTTP to localhost. The raw
+     * string is checked, since Ktor's parser defaults a missing or blank host
+     * to localhost and drops an empty userinfo, query or fragment.
+     */
+    fun requireValidBaseUrl(baseUrl: String) {
+        val match = BASE_URL.matchEntire(baseUrl)
+        val authority = match?.groupValues?.get(2).orEmpty()
+        if (match == null || authority.contains('@') || authority.startsWith(':') || authority.any { it.isWhitespace() || it.isISOControl() } ||
+            baseUrl.contains('?') || baseUrl.contains('#')
+        ) {
+            throw {{.AppTitle}}Exception.Usage(
+                "Base URL must be scheme://host[:port][/path], with a host and without userinfo, query or fragment"
+            )
+        }
+        val url = try {
+            Url(baseUrl)
+        } catch (e: Exception) {
+            throw {{.AppTitle}}Exception.Usage("Base URL could not be parsed")
+        }
+        val isLocalhost = url.host in listOf("localhost", "127.0.0.1", "::1", "[::1]")
+        // Whatever spelling Ktor reads as a missing host, it reads as localhost:
+        // a localhost URL must name it in the text.
+        val hostText = asciiLowercase(if (authority.startsWith('[')) authority.substringBefore(']') + "]" else authority.substringBefore(':'))
+        if (isLocalhost && hostText !in listOf("localhost", "127.0.0.1", "[::1]")) {
+            throw {{.AppTitle}}Exception.Usage("Base URL must name its host: $baseUrl")
+        }
+        if (url.protocol.name != "https" && !isLocalhost) {
+            throw {{.AppTitle}}Exception.Usage("Base URL must use HTTPS: $baseUrl")
+        }
+    }
+
+    /**
+     * Scheme, host and port: scheme and host lowercased in ASCII only, a missing
+     * port filled with the scheme's default (Ktor's Url does the filling).
+     */
+    fun origin(url: String): String? = try {
+        val parsed = Url(url)
+        val host = asciiLowercase(parsed.host)
+        if (host.isEmpty()) null else "${asciiLowercase(parsed.protocol.name)}://$host:${parsed.port}"
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Encodes one path parameter as exactly one segment: every UTF-8 byte
+     * outside the unreserved set is percent-encoded, so "/", "?", "#" and "%"
+     * can't add a segment, a query or a fragment. "", "." and ".." are refused,
+     * since a client or proxy may fold them.
+     */
+    fun pathSegment(value: String): String {
+        if (value.isEmpty() || value == "." || value == "..") {
+            throw {{.AppTitle}}Exception.Usage("Path parameter must not be empty, \".\" or \"..\"")
+        }
+        val out = StringBuilder()
+        for (byte in value.encodeToByteArray()) {
+            val b = byte.toInt() and 0xFF
+            if (isUnreserved(b)) {
+                out.append(b.toChar())
+            } else {
+                out.append('%').append(HEX[b shr 4]).append(HEX[b and 0x0F])
+            }
+        }
+        return out.toString()
+    }
+
+    /** A path parameter declared as an integer. */
+    fun integerParam(value: Long): String = value.toString()
+
+    /** A path parameter declared as an integer. */
+    fun integerParam(value: Int): String = value.toString()
+
+    /** A path parameter declared as an integer, given as a string of ASCII digits only. */
+    fun integerParam(value: String): String {
+        if (!isAsciiDigits(value)) {
+            throw {{.AppTitle}}Exception.Usage("Path parameter must be an integer")
+        }
+        return value
+    }
+
+    /**
+     * Parses a Retry-After value into whole seconds: 1*DIGIT (no sign, no
+     * fraction; too large for Int saturates at Int.MAX_VALUE), or an HTTP-date
+     * in any of its three forms, rounded up to the next second and floored at
+     * zero. Anything else is null, and the ordinary backoff applies.
+     */
+    fun parseRetryAfter(value: String?, nowMillis: Long = getTimeMillis()): Int? {
+        if (value == null || value.isEmpty()) return null
+        if (isAsciiDigits(value)) return value.toIntOrNull() ?: Int.MAX_VALUE
+        val millis = (parseHttpDate(value, nowMillis) ?: return null) - nowMillis
+        return (millis + 999).floorDiv(1000L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    private const val DAY = "(Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
+    private const val MONTH = "(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+    private const val TIME = "([0-9]{2}):([0-9]{2}):([0-9]{2})"
+    private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    private val DAYS_IN_MONTH = intArrayOf(31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+    /** IMF-fixdate: `Sun, 06 Nov 1994 08:49:37 GMT`. */
+    private val IMF_FIXDATE = Regex("^$DAY, ([0-9]{2}) $MONTH ([0-9]{4}) $TIME GMT$")
+
+    /** Obsolete RFC 850 form: `Sunday, 06-Nov-94 08:49:37 GMT`. */
+    private val RFC850_DATE =
+        Regex("^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), ([0-9]{2})-$MONTH-([0-9]{2}) $TIME GMT$")
+
+    /** Obsolete asctime form: `Sun Nov  6 08:49:37 1994`. */
+    private val ASCTIME_DATE = Regex("^$DAY $MONTH ( [0-9]|[0-9]{2}) $TIME ([0-9]{4})$")
+
+    /**
+     * Milliseconds since the epoch for an HTTP-date (RFC 9110 §5.6.7) in any of
+     * its three forms, matched exactly: case-sensitive, single spaces, GMT only.
+     * A field out of range (Feb 30, hour 24) is not a date; a leap second (`:60`)
+     * names the moment it ends. An RFC 850 two-digit year falls in the century
+     * that puts it no more than 50 years after `nowMillis`.
+     */
+    private fun parseHttpDate(value: String, nowMillis: Long): Long? {
+        val year: Int
+        val fields: List<String>
+        val imf = IMF_FIXDATE.matchEntire(value)
+        val rfc850 = if (imf == null) RFC850_DATE.matchEntire(value) else null
+        val asctime = if (imf == null && rfc850 == null) ASCTIME_DATE.matchEntire(value) else null
+        when {
+            imf != null -> {
+                val g = imf.groupValues
+                year = g[4].toInt()
+                fields = listOf(g[3], g[2], g[5], g[6], g[7])
+            }
+            rfc850 != null -> {
+                val g = rfc850.groupValues
+                val thisYear = GMTDate(nowMillis).year
+                var full = thisYear - thisYear % 100 + g[4].toInt()
+                if (full > thisYear + 50) full -= 100 else if (full <= thisYear - 50) full += 100
+                year = full
+                fields = listOf(g[3], g[2], g[5], g[6], g[7])
+            }
+            asctime != null -> {
+                val g = asctime.groupValues
+                year = g[7].toInt()
+                fields = listOf(g[2], g[3].trim(' '), g[4], g[5], g[6])
+            }
+            else -> return null
+        }
+        val month = MONTHS.indexOf(fields[0])
+        val day = fields[1].toInt()
+        val hour = fields[2].toInt()
+        val minute = fields[3].toInt()
+        val second = fields[4].toInt()
+        val leapYear = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+        val daysInMonth = if (month == 1 && leapYear) 29 else DAYS_IN_MONTH[month]
+        if (day < 1 || day > daysInMonth || hour > 23 || minute > 59 || second > 60) return null
+        // Days since 1970-01-01 in the proleptic Gregorian calendar.
+        val y = (if (month < 2) year - 1 else year).toLong()
+        val era = (if (y >= 0) y else y - 399) / 400
+        val yearOfEra = y - era * 400
+        val dayOfYear = (153 * ((month + 10) % 12) + 2) / 5 + day - 1
+        val days = era * 146_097 + yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear - 719_468
+        return ((days * 86_400) + hour * 3_600 + minute * 60 + second) * 1000
+    }
+
+    private const val HEX = "0123456789ABCDEF"
+
+    /** scheme "://" authority, then an optional path; the authority must be non-empty. */
+    private val BASE_URL = Regex("^([A-Za-z][A-Za-z0-9+.-]*)://([^/]+)(/.*)?$")
+
+    private fun isUnreserved(b: Int): Boolean =
+        b in 0x41..0x5A || b in 0x61..0x7A || b in 0x30..0x39 || b == 0x2D || b == 0x2E || b == 0x5F || b == 0x7E
+
+    private fun isAsciiDigits(value: String): Boolean =
+        value.isNotEmpty() && value.all { it in '0'..'9' }
+
+    private fun asciiLowercase(value: String): String =
+        buildString { value.forEach { append(if (it in 'A'..'Z') it + 32 else it) } }
+}

@@ -1,14 +1,15 @@
+require "uri"
+require "time"
+
 module {{.RubyModule}}
   module Security
-    SENSITIVE_HEADERS = %w[authorization cookie set-cookie x-api-key].freeze
+    SENSITIVE_HEADERS = %w[authorization cookie set-cookie x-api-key x-csrf-token].freeze
     MAX_STRING_LENGTH = 500
+    DEFAULT_PORTS = { "http" => 80, "https" => 443 }.freeze
 
     # Returns a copy of headers with sensitive values redacted.
     def self.redact_headers(headers)
-      headers.transform_values.with_index do |value, _|
-        key = headers.keys[_]
-        SENSITIVE_HEADERS.include?(key.to_s.downcase) ? "[REDACTED]" : value
-      end
+      headers.to_h { |key, value| [key, SENSITIVE_HEADERS.include?(key.to_s.downcase(:ascii)) ? "[REDACTED]" : value] }
     end
 
     # Returns true if the host is a localhost address.
@@ -18,19 +19,88 @@ module {{.RubyModule}}
 
     # Truncates a string to the maximum length.
     def self.truncate(str, max: MAX_STRING_LENGTH)
-      return str if str.nil? || str.length <= max
-      "#{str[0, max - 3]}..."
+      str.nil? || str.length <= max ? str : "#{str[0, max - 3]}..."
+    end
+
+    # Scheme, host and port of an absolute URL: scheme and host lowercased in
+    # ASCII only, a missing port filled with the scheme's default. Nil when the
+    # URL can't be parsed or has no host.
+    def self.origin(url)
+      uri = URI.parse(url)
+      scheme = uri.scheme&.downcase(:ascii)
+      uri.host && scheme && [scheme, uri.host.downcase(:ascii), uri.port || DEFAULT_PORTS[scheme]]
+    rescue URI::InvalidURIError
+      nil
     end
 
     # Validates that two URLs share the same origin.
     # Relative URLs are resolved against base before comparison.
     def self.same_origin?(base, target)
-      base_uri = URI.parse(base)
-      target_uri = URI.parse(target)
-      resolved = target_uri.relative? ? URI.join(base, target) : target_uri
-      base_uri.scheme == resolved.scheme && base_uri.host == resolved.host && base_uri.port == resolved.port
+      resolved = URI.parse(target).relative? ? URI.join(base, target).to_s : target
+      base_origin = origin(base)
+      !base_origin.nil? && base_origin == origin(resolved)
     rescue URI::InvalidURIError
       false
+    end
+
+    # The one place a request URL is built: the base URL plus a path that starts
+    # with "/" and not "//", and the result must keep the base URL's origin.
+    # Anything else is a usage error, raised before any credential is read.
+    def self.request_url(base_url, path)
+      unless path.is_a?(String) && path.start_with?("/") && !path.start_with?("//")
+        raise Error.new(code: Error::CODES[:usage], message: "Request path must start with a single \"/\"")
+      end
+
+      url = "#{base_url.chomp('/')}#{path}"
+      unless origin(base_url) && origin(base_url) == origin(url)
+        raise Error.new(code: Error::CODES[:usage], message: "Request URL is not on the base URL's origin")
+      end
+
+      url
+    end
+
+    # Encodes one path parameter as exactly one segment: every byte outside the
+    # unreserved set is percent-encoded, so "/", "?", "#" and "%" can't add a
+    # segment, a query or a fragment. "", "." and ".." are refused, since a
+    # client or proxy may fold them.
+    def self.path_segment(value)
+      string = value.to_s
+      if string.empty? || string == "." || string == ".."
+        raise Error.new(code: Error::CODES[:usage], message: "Path parameter must not be empty, \".\" or \"..\"")
+      end
+
+      string.b.gsub(/[^A-Za-z0-9\-._~]/n) { |byte| format("%%%02X", byte.ord) }
+    end
+
+    # A path parameter declared as an integer: an Integer, or a string of ASCII
+    # digits only.
+    def self.integer_param(value)
+      unless value.is_a?(Integer) || (value.is_a?(String) && value.match?(/\A[0-9]+\z/))
+        raise Error.new(code: Error::CODES[:usage], message: "Path parameter must be an integer")
+      end
+
+      value.to_s
+    end
+
+    # The most seconds parse_retry_after answers; a longer value saturates
+    # here, so a caller can store it in a 32-bit integer or sleep on it.
+    MAX_RETRY_AFTER_SECONDS = 2**31 - 1
+
+    # Parses a Retry-After value into whole seconds: 1*DIGIT (no sign, no
+    # fraction), or an HTTP-date in any of its three forms (IMF-fixdate, RFC 850,
+    # asctime) rounded up to the next second and floored at zero; either
+    # saturates at MAX_RETRY_AFTER_SECONDS. Anything else is nil, and the
+    # ordinary backoff applies.
+    def self.parse_retry_after(value, now: Time.now)
+      case value
+      when /\A[0-9]+\z/ then [value.to_i, MAX_RETRY_AFTER_SECONDS].min
+      when String
+        begin
+          (Time.httpdate(value) - now).ceil.clamp(0, MAX_RETRY_AFTER_SECONDS)
+        rescue ArgumentError
+          nil
+        end
+      end
     end
   end
 end

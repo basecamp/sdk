@@ -33,6 +33,8 @@ export class {{.AppTitle}}Error extends Error {
   readonly httpStatus?: number
   readonly retryable: boolean
   readonly requestId?: string
+  /** The response's Retry-After value in seconds, when it carried a valid one. */
+  readonly retryAfter?: number
   readonly cause?: Error
 
   constructor(opts: {
@@ -42,6 +44,7 @@ export class {{.AppTitle}}Error extends Error {
     httpStatus?: number
     retryable?: boolean
     requestId?: string
+    retryAfter?: number
     cause?: Error
   }) {
     super(opts.hint ? `${opts.message}: ${opts.hint}` : opts.message)
@@ -51,6 +54,7 @@ export class {{.AppTitle}}Error extends Error {
     this.httpStatus = opts.httpStatus
     this.retryable = opts.retryable ?? false
     this.requestId = opts.requestId
+    this.retryAfter = opts.retryAfter
     this.cause = opts.cause
   }
 
@@ -66,7 +70,74 @@ function truncate(s: string | undefined): string | undefined {
   return s.length <= MAX_MESSAGE_LENGTH ? s : s.slice(0, MAX_MESSAGE_LENGTH - 3) + '...'
 }
 
-/** Creates a {{.AppTitle}}Error from an HTTP response. */
+const DAY = '(Mon|Tue|Wed|Thu|Fri|Sat|Sun)'
+const MONTH = '(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)'
+const TIME = '([0-9]{2}):([0-9]{2}):([0-9]{2})'
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+/** IMF-fixdate: `Sun, 06 Nov 1994 08:49:37 GMT`. */
+const IMF_FIXDATE = new RegExp(`^${DAY}, ([0-9]{2}) ${MONTH} ([0-9]{4}) ${TIME} GMT$`)
+/** Obsolete RFC 850 form: `Sunday, 06-Nov-94 08:49:37 GMT`. */
+const RFC850_DATE = new RegExp(`^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), ([0-9]{2})-${MONTH}-([0-9]{2}) ${TIME} GMT$`)
+/** Obsolete asctime form: `Sun Nov  6 08:49:37 1994`. */
+const ASCTIME_DATE = new RegExp(`^${DAY} ${MONTH} ( [0-9]|[0-9]{2}) ${TIME} ([0-9]{4})$`)
+
+/**
+ * Milliseconds since the epoch for an HTTP-date (RFC 9110 §5.6.7) in any of its
+ * three forms, matched exactly: case-sensitive, single spaces, GMT only. A
+ * field out of range (Feb 30, hour 24) is not a date. An RFC 850 two-digit
+ * year falls in the century that puts it no more than 50 years after `now`.
+ */
+function parseHttpDate(value: string, now: number): number | undefined {
+  let fields: [year: number, month: string, day: string, hour: string, minute: string, second: string]
+  let m: RegExpExecArray | null
+  if ((m = IMF_FIXDATE.exec(value))) {
+    fields = [Number(m[4]), m[3], m[2], m[5], m[6], m[7]]
+  } else if ((m = RFC850_DATE.exec(value))) {
+    const thisYear = new Date(now).getUTCFullYear()
+    let year = thisYear - (thisYear % 100) + Number(m[4])
+    if (year > thisYear + 50) year -= 100
+    else if (year <= thisYear - 50) year += 100
+    fields = [year, m[3], m[2], m[5], m[6], m[7]]
+  } else if ((m = ASCTIME_DATE.exec(value))) {
+    fields = [Number(m[7]), m[2], m[3].trim(), m[4], m[5], m[6]]
+  } else {
+    return undefined
+  }
+  const [year, monthName, dayText, hourText, minuteText, secondText] = fields
+  const month = MONTHS.indexOf(monthName)
+  const day = Number(dayText)
+  const hour = Number(hourText)
+  const minute = Number(minuteText)
+  const second = Number(secondText)
+  const leapYear = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+  const daysInMonth = month === 1 && leapYear ? 29 : DAYS_IN_MONTH[month]
+  if (day < 1 || day > daysInMonth || hour > 23 || minute > 59 || second > 60) return undefined
+  // Date.UTC reads years 0-99 as 1900-1999, so the year is set on its own.
+  const date = new Date(Date.UTC(2000, month, day, hour, minute))
+  date.setUTCFullYear(year)
+  // A leap second (:60) names the moment it ends, the next minute's :00.
+  return date.getTime() + second * 1000
+}
+
+/**
+ * Parses a Retry-After value into whole seconds: ASCII digits only, saturating
+ * at Number.MAX_SAFE_INTEGER rather than reaching Infinity; or an HTTP-date in
+ * any of its three forms, rounded up to the next second (0 when it has
+ * passed). Anything else is undefined.
+ */
+export function parseRetryAfter(value: string | null, now: number = Date.now()): number | undefined {
+  if (value === null) return undefined
+  if (/^[0-9]+$/.test(value)) return Math.min(Number(value), Number.MAX_SAFE_INTEGER)
+  const date = parseHttpDate(value, now)
+  if (date === undefined) return undefined
+  return Math.min(Math.max(0, Math.ceil((date - now) / 1000)), Number.MAX_SAFE_INTEGER)
+}
+
+/**
+ * Creates a {{.AppTitle}}Error from an HTTP response. A 3xx, or an opaque
+ * redirect (status 0), is an api_error: the client does not follow redirects.
+ */
 export async function errorFromResponse(response: Response): Promise<{{.AppTitle}}Error> {
   let errorMsg: string | undefined
   let hint: string | undefined
@@ -81,19 +152,30 @@ export async function errorFromResponse(response: Response): Promise<{{.AppTitle
 
   const message = truncate(errorMsg || response.statusText) || 'Unknown error'
   const requestId = response.headers.get('X-Request-Id') ?? undefined
+  const retryAfter = parseRetryAfter(response.headers.get('Retry-After'))
+
+  if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+    return new {{.AppTitle}}Error({
+      code: ErrorCode.API,
+      message: `Redirect not followed (HTTP ${response.status})`,
+      httpStatus: response.status,
+      requestId,
+      retryAfter,
+    })
+  }
 
   switch (response.status) {
     case 401:
-      return new {{.AppTitle}}Error({ code: ErrorCode.Auth, message, hint: truncate(hint), httpStatus: 401, requestId })
+      return new {{.AppTitle}}Error({ code: ErrorCode.Auth, message, hint: truncate(hint), httpStatus: 401, requestId, retryAfter })
     case 403:
-      return new {{.AppTitle}}Error({ code: ErrorCode.Forbidden, message, hint: truncate(hint), httpStatus: 403, requestId })
+      return new {{.AppTitle}}Error({ code: ErrorCode.Forbidden, message, hint: truncate(hint), httpStatus: 403, requestId, retryAfter })
     case 404:
-      return new {{.AppTitle}}Error({ code: ErrorCode.NotFound, message, hint: truncate(hint), httpStatus: 404, requestId })
+      return new {{.AppTitle}}Error({ code: ErrorCode.NotFound, message, hint: truncate(hint), httpStatus: 404, requestId, retryAfter })
     case 429:
-      return new {{.AppTitle}}Error({ code: ErrorCode.RateLimit, message, hint: truncate(hint), httpStatus: 429, retryable: true, requestId })
+      return new {{.AppTitle}}Error({ code: ErrorCode.RateLimit, message, hint: truncate(hint), httpStatus: 429, retryable: true, requestId, retryAfter })
     case 400:
     case 422:
-      return new {{.AppTitle}}Error({ code: ErrorCode.Validation, message, hint: truncate(hint), httpStatus: response.status, requestId })
+      return new {{.AppTitle}}Error({ code: ErrorCode.Validation, message, hint: truncate(hint), httpStatus: response.status, requestId, retryAfter })
     default:
       return new {{.AppTitle}}Error({
         code: ErrorCode.API,
@@ -102,6 +184,7 @@ export async function errorFromResponse(response: Response): Promise<{{.AppTitle
         httpStatus: response.status,
         retryable: response.status >= 500,
         requestId,
+        retryAfter,
       })
   }
 }

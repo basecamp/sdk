@@ -10,19 +10,22 @@ module {{.RubyModule}}
       @auth = auth || BearerAuth.new(access_token || ENV.fetch("{{.AppName | upper}}_ACCESS_TOKEN"))
       @hooks = options[:hooks] || NoopHooks.new
 
-      require_https!(@config.base_url) unless localhost?(@config.base_url)
+      validate_base_url!(@config.base_url)
     end
 
     # Returns an AccountClient bound to the given account ID.
+    # The account ID must be usable as one path segment (see Security.path_segment).
     def for_account(account_id)
-      raise Error.new(code: "usage", message: "Account ID required") if account_id.nil? || account_id.empty?
+      Security.path_segment(account_id)
       AccountClient.new(self, account_id)
     end
 
-    # Performs an authenticated HTTP request.
+    # Performs an authenticated HTTP request to a path on the base URL's origin.
+    # The URL is checked before the credential is read; a non-2xx response,
+    # 3xx included, raises Error.
     def request(method, path, body: nil)
-      url = "#{@config.base_url.chomp('/')}#{path}"
-      connection.send(method, url) do |req|
+      url = Security.request_url(@config.base_url, path)
+      response = connection.send(method, url) do |req|
         @auth.authenticate(req)
         req.headers["User-Agent"] = @config.user_agent
         req.headers["Accept"] = "application/json"
@@ -31,6 +34,7 @@ module {{.RubyModule}}
           req.body = body.is_a?(String) ? body : JSON.generate(body)
         end
       end
+      response.success? ? response : raise(Error.from_response(response))
     end
 
     private
@@ -39,14 +43,25 @@ module {{.RubyModule}}
       @connection ||= Http.build_connection(@config)
     end
 
-    def require_https!(url)
-      uri = URI.parse(url)
-      raise Error.new(code: "usage", message: "Base URL must use HTTPS: #{url}") unless uri.scheme == "https"
-    end
+    # scheme://host[:port][/path], with no userinfo, query or fragment: request
+    # paths are appended to it as text, so a query or fragment would swallow
+    # them. HTTPS, or plain HTTP to localhost. The raw string is checked for "@"
+    # in the authority, "?" and "#", since the parser drops an empty userinfo.
+    def validate_base_url!(url)
+      uri = begin
+        URI.parse(url.to_s)
+      rescue URI::InvalidURIError
+        nil
+      end
 
-    def localhost?(url)
-      host = URI.parse(url).host
-      %w[localhost 127.0.0.1 ::1].include?(host)
+      if uri.nil? || uri.userinfo || uri.host.to_s.empty? || url.to_s.match?(%r{\A[^:/?#]*://[^/]*@|[?#]})
+        raise Error.new(code: "usage", \
+          message: "Base URL must be scheme://host[:port][/path], without userinfo, query or fragment")
+      end
+
+      unless uri.scheme == "https" || Security.localhost?(uri.hostname)
+        raise Error.new(code: "usage", message: "Base URL must use HTTPS: #{url}")
+      end
     end
   end
 

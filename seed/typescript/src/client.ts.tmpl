@@ -3,6 +3,8 @@ import type { AuthStrategy } from './auth-strategy.js'
 import { BearerAuth } from './auth-strategy.js'
 import type { Hooks } from './hooks.js'
 import { noopHooks } from './hooks.js'
+import { pathSegment } from './path-params.js'
+import { isLocalhost } from './security.js'
 
 /** SDK version. */
 export const VERSION = '0.1.0'
@@ -22,25 +24,52 @@ export interface ClientConfig {
   userAgent?: string
   /** Maximum retry attempts. Defaults to 3. */
   maxRetries?: number
-  /** Request timeout in milliseconds. Defaults to 30000. */
+  /** Request timeout in milliseconds, per attempt. Defaults to 30000; 0 disables it. */
   timeout?: number
+  /**
+   * Longest Retry-After, in milliseconds, the client waits out before a retry.
+   * Defaults to 60000. A longer one surfaces at once as the error, with
+   * `retryAfter` set, and the request is not resent. Values above 2147483647
+   * (about 24.8 days, the longest delay setTimeout keeps) count as 2147483647.
+   */
+  maxRetryAfter?: number
   /** Maximum pages for auto-pagination. Defaults to 100. */
   maxPages?: number
   /** Observability hooks. */
   hooks?: Hooks
 }
 
+/** The longest delay, in milliseconds, setTimeout waits out. */
+const MAX_TIMER_DELAY = 2 ** 31 - 1
+
 /** Creates a configured {{.AppTitle}} API client. */
 export function createClient(config: ClientConfig) {
   const baseUrl = config.baseUrl ?? 'https://3.basecampapi.com'
   const userAgent = config.userAgent ?? `{{.AppName}}-sdk-ts/${VERSION}`
   const maxRetries = config.maxRetries ?? 3
+  const timeout = config.timeout ?? 30000
+  // setTimeout fires any delay over 2^31-1 ms after 1 ms, so a ceiling above it
+  // would turn a long Retry-After into a tight retry loop.
+  const maxRetryAfter = Math.min(config.maxRetryAfter ?? 60000, MAX_TIMER_DELAY)
   const hooks = config.hooks ?? noopHooks()
 
-  // Validate HTTPS for non-localhost URLs
-  const url = new URL(baseUrl)
-  const isLocalhost = ['localhost', '127.0.0.1', '::1'].includes(url.hostname)
-  if (url.protocol !== 'https:' && !isLocalhost) {
+  let base: URL
+  try {
+    base = new URL(baseUrl)
+  } catch {
+    throw new {{.AppTitle}}Error({ code: ErrorCode.Usage, message: `Invalid base URL: ${baseUrl}` })
+  }
+  // No userinfo, query or fragment: request paths are appended to the base
+  // URL as text, so a query or fragment would swallow them. The raw string is
+  // checked, since the parser drops an empty userinfo, query or fragment.
+  if (base.username !== '' || base.password !== '' || /^[^:/?#]*:\/\/[^/]*@/.test(baseUrl) || /[?#]/.test(baseUrl)) {
+    throw new {{.AppTitle}}Error({
+      code: ErrorCode.Usage,
+      message: 'Base URL must be scheme://host[:port][/path], without userinfo, query or fragment',
+    })
+  }
+  // HTTPS, or plain HTTP to localhost
+  if (!(base.protocol === 'https:' || (base.protocol === 'http:' && isLocalhost(base.hostname)))) {
     throw new {{.AppTitle}}Error({
       code: ErrorCode.Usage,
       message: `Base URL must use HTTPS: ${baseUrl}`,
@@ -49,8 +78,25 @@ export function createClient(config: ClientConfig) {
 
   const auth: AuthStrategy = config.auth ?? new BearerAuth(config.accessToken ?? '')
 
+  // The one place a request URL is built: the path must start with a single
+  // "/" and the result must keep the base URL's origin.
+  function buildUrl(path: string): string {
+    let url: URL | undefined
+    if (typeof path === 'string' && path.startsWith('/') && !path.startsWith('//')) {
+      try {
+        url = new URL(baseUrl.replace(/\/$/, '') + path)
+      } catch {
+        url = undefined
+      }
+    }
+    if (!url || url.origin !== base.origin) {
+      throw new {{.AppTitle}}Error({ code: ErrorCode.Usage, message: `Request path must stay on the base URL's origin: ${path}` })
+    }
+    return url.href
+  }
+
   async function doRequest(method: string, path: string, body?: unknown): Promise<Response> {
-    const fullUrl = baseUrl.replace(/\/$/, '') + path
+    const fullUrl = buildUrl(path)
     let lastError: Error | undefined
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -73,7 +119,8 @@ export function createClient(config: ClientConfig) {
           method,
           headers,
           body: body ? JSON.stringify(body) : undefined,
-          signal: config.timeout ? AbortSignal.timeout(config.timeout) : undefined,
+          redirect: 'manual',
+          signal: timeout > 0 ? AbortSignal.timeout(timeout) : undefined,
         })
 
         hooks.onRequestEnd?.(method, fullUrl, response.status, Date.now() - start)
@@ -83,8 +130,9 @@ export function createClient(config: ClientConfig) {
         const sdkError = await errorFromResponse(response)
         lastError = sdkError
 
-        if (sdkError.retryable && attempt < maxRetries && isIdempotent(method)) {
-          const retryAfter = parseRetryAfter(response.headers.get('Retry-After'))
+        const retryAfter = sdkError.retryAfter === undefined ? undefined : sdkError.retryAfter * 1000
+        const withinCeiling = retryAfter === undefined || retryAfter <= maxRetryAfter
+        if (sdkError.retryable && withinCeiling && attempt < maxRetries && isIdempotent(method)) {
           const delay = retryAfter ?? (Math.pow(2, attempt) * 1000 + Math.random() * 100)
           hooks.onRetry?.(method, fullUrl, attempt, sdkError, delay / 1000)
           await new Promise(r => setTimeout(r, delay))
@@ -115,6 +163,9 @@ export function createClient(config: ClientConfig) {
 
   function forAccount(accountId: string) {
     if (!accountId) throw new {{.AppTitle}}Error({ code: ErrorCode.Usage, message: 'Account ID required' })
+    // Services build paths through BaseService.path, which encodes the id;
+    // this rejects an id that cannot be one segment before any service is made.
+    pathSegment(accountId)
     return {
       accountId,
       request: doRequest,
@@ -129,17 +180,4 @@ const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD', 'PUT', 'DELETE', 'OPTIONS'])
 
 function isIdempotent(method: string): boolean {
   return IDEMPOTENT_METHODS.has(method.toUpperCase())
-}
-
-/** Parses a Retry-After header value into milliseconds, or undefined. */
-function parseRetryAfter(value: string | null): number | undefined {
-  if (!value) return undefined
-  const seconds = Number(value)
-  if (!isNaN(seconds) && seconds > 0) return seconds * 1000
-  const date = Date.parse(value)
-  if (!isNaN(date)) {
-    const diff = date - Date.now()
-    return diff > 0 ? diff : undefined
-  }
-  return undefined
 }
