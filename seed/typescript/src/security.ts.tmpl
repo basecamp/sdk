@@ -3,6 +3,7 @@ const SENSITIVE_HEADERS = new Set([
   'cookie',
   'set-cookie',
   'x-api-key',
+  'x-csrf-token',
 ])
 
 /** Returns a copy of headers with sensitive values redacted. */
@@ -14,7 +15,7 @@ export function redactHeaders(headers: Record<string, string>): Record<string, s
   return result
 }
 
-/** Returns true if the host is a localhost address. */
+/** Returns true if the host is a localhost address. URL.hostname gives IPv6 loopback as '[::1]'. */
 export function isLocalhost(hostname: string): boolean {
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1'
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1'
 }

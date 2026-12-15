@@ -1,0 +1,17 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
+
+/** Returns the hex HMAC-SHA256 of the raw payload under the secret. */
+export function computeWebhookSignature(payload: string | Uint8Array, secret: string): string {
+  return createHmac('sha256', secret).update(payload).digest('hex')
+}
+
+/**
+ * Checks a webhook signature against the raw payload in constant time.
+ * Returns false when the secret or the signature is empty.
+ */
+export function verifyWebhookSignature(payload: string | Uint8Array, signature: string, secret: string): boolean {
+  if (!secret || !signature) return false
+  const expected = Buffer.from(computeWebhookSignature(payload, secret), 'utf8')
+  const actual = Buffer.from(signature, 'utf8')
+  return expected.length === actual.length && timingSafeEqual(expected, actual)
+}
